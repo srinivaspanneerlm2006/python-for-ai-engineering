@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Expense Tracker</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="bg" aria-hidden="true"><span></span><span></span><span></span></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">₹</div>
+      <div>
+        <h1>Expense Tracker</h1>
+        <p class="muted small">Project 1 · pure Python standard library</p>
+      </div>
+    </div>
+
+    <nav class="month-nav" aria-label="Choose month">
+      <button id="prevMonth" class="icon-btn" aria-label="Previous month">‹</button>
+      <span id="monthLabel" class="month-label">…</span>
+      <button id="nextMonth" class="icon-btn" aria-label="Next month">›</button>
+    </nav>
+
+    <div class="actions">
+      <button id="gpayBtn" class="btn ghost" type="button">Import GPay</button>
+      <a id="exportBtn" class="btn ghost" href="/api/export.csv" download>Export CSV</a>
+      <button id="themeBtn" class="icon-btn" aria-label="Toggle light/dark theme" title="Toggle theme">☀</button>
+      <button id="addBtn" class="btn primary"><span aria-hidden="true">＋</span> Add</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="stats" aria-label="Month totals">
+      <article class="stat hero reveal">
+        <p class="label">Balance</p>
+        <p class="value" id="balance">₹0.00</p>
+        <p class="muted small" id="balanceHint">&nbsp;</p>
+      </article>
+      <article class="stat reveal">
+        <p class="label"><span class="swatch income" aria-hidden="true"></span>Income</p>
+        <p class="value" id="income">₹0.00</p>
+      </article>
+      <article class="stat reveal">
+        <p class="label"><span class="swatch expense" aria-hidden="true"></span>Expense</p>
+        <p class="value" id="expense">₹0.00</p>
+      </article>
+    </section>
+
+    <section class="grid">
+      <article class="card reveal">
+        <header class="card-head">
+          <h2 id="catTitle">Spending by category</h2>
+          <div class="chips" role="group" aria-label="Show spending or income">
+            <button class="chip cat-tab active" data-view="expense">Spending</button>
+            <button class="chip cat-tab" data-view="income">Income</button>
+          </div>
+        </header>
+        <div id="categoryBars" class="hbars"></div>
+      </article>
+
+      <article class="card reveal">
+        <header class="card-head">
+          <h2>Budgets</h2>
+          <button id="budgetToggle" class="btn ghost sm">Set budget</button>
+        </header>
+        <form id="budgetForm" class="inline-form" hidden>
+          <select id="budgetCategory" aria-label="Budget category"></select>
+          <input id="budgetAmount" inputmode="decimal" placeholder="Limit e.g. 5000" aria-label="Budget limit" required>
+          <button class="btn primary sm" type="submit">Save</button>
+        </form>
+        <div id="budgetList" class="budgets"></div>
+      </article>
+    </section>
+
+    <article class="card reveal">
+      <header class="card-head">
+        <h2>Income vs expense · <span id="yearLabel"></span></h2>
+        <div class="legend" aria-hidden="true">
+          <span><span class="swatch income"></span>Income</span>
+          <span><span class="swatch expense"></span>Expense</span>
+        </div>
+        <button id="tableToggle" class="btn ghost sm" aria-pressed="false">Table view</button>
+      </header>
+      <div id="monthlyChart" class="vchart"></div>
+      <div id="monthlyTable" class="table-wrap" hidden></div>
+    </article>
+
+    <article class="card reveal" id="reportCard">
+      <header class="card-head wrap">
+        <h2>Monthly report · <span id="reportMonth"></span>
+          <span class="muted small">compared with <span id="reportPrev"></span></span></h2>
+        <div class="legend" aria-hidden="true">
+          <span><span class="swatch income"></span>This month</span>
+          <span><span class="swatch prev"></span>Last month</span>
+        </div>
+      </header>
+      <div class="report-grid">
+        <section>
+          <h3 class="sub">Income sources</h3>
+          <div id="incomeCompare" class="compare"></div>
+        </section>
+        <section>
+          <h3 class="sub">Expenses</h3>
+          <div id="expenseCompare" class="compare"></div>
+        </section>
+      </div>
+      <div class="trend-box">
+        <h3 class="sub">Track anything over 12 months</h3>
+        <div class="trend-controls">
+          <select id="trendCategory" aria-label="Category to track"></select>
+          <span class="muted small">or</span>
+          <input id="trendKeyword" placeholder="a word in notes, e.g. tea" aria-label="Keyword in notes" maxlength="50">
+        </div>
+        <p id="trendSummary" class="trend-summary"></p>
+        <div id="trendChart" class="vchart trend"></div>
+      </div>
+    </article>
+
+    <article class="card reveal">
+      <header class="card-head wrap">
+        <h2>Transactions <span id="txCount" class="pill"></span></h2>
+        <div class="filters">
+          <div class="chips" role="group" aria-label="Filter by kind">
+            <button class="chip kind-chip active" data-kind="">All</button>
+            <button class="chip kind-chip" data-kind="income">Income</button>
+            <button class="chip kind-chip" data-kind="expense">Expense</button>
+          </div>
+          <select id="categoryFilter" aria-label="Filter by category"></select>
+        </div>
+      </header>
+      <ul id="txList" class="tx-list"></ul>
+    </article>
+  </main>
+
+  <!-- Add / edit drawer -->
+  <div id="drawer" class="drawer" hidden>
+    <div class="drawer-backdrop" data-close></div>
+    <form id="txForm" class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="drawerTitle" novalidate>
+      <header class="card-head">
+        <h2 id="drawerTitle">Add transaction</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Close">✕</button>
+      </header>
+
+      <div class="segmented" role="radiogroup" aria-label="Kind">
+        <label><input type="radio" name="kind" value="expense" checked><span>Expense</span></label>
+        <label><input type="radio" name="kind" value="income"><span>Income</span></label>
+        <i class="seg-thumb" aria-hidden="true"></i>
+      </div>
+
+      <label class="field">
+        <span id="amountLabel">Amount spent (₹)</span>
+        <input id="fAmount" name="amount" inputmode="decimal" placeholder="120.50" autocomplete="off" required>
+      </label>
+      <label class="field">
+        <span>Category</span>
+        <select id="fCategory" name="category"></select>
+      </label>
+      <label class="field">
+        <span>Date</span>
+        <input id="fDate" name="date" type="date" required>
+      </label>
+      <label class="field">
+        <span>Note <em class="muted">(optional)</em></span>
+        <input id="fNote" name="note" maxlength="200" placeholder="lunch with team">
+      </label>
+
+      <p id="formError" class="form-error" role="alert"></p>
+      <button class="btn primary block" type="submit" id="submitBtn">Save</button>
+      <p class="muted small center">Tip: press <kbd>N</kbd> anywhere to add, <kbd>Esc</kbd> to close.</p>
+    </form>
+  </div>
+
+  <!-- GPay statement import: choose PDF -> review categories -> import -->
+  <div id="importDrawer" class="drawer" hidden>
+    <div class="drawer-backdrop" data-close></div>
+    <form id="importForm" class="drawer-panel wide" role="dialog" aria-modal="true" aria-labelledby="importTitle" novalidate>
+      <header class="card-head">
+        <h2 id="importTitle">Import GPay statement</h2>
+        <button type="button" class="icon-btn" data-close aria-label="Close">✕</button>
+      </header>
+
+      <label class="dropzone" id="dropzone">
+        <input id="gpayFile" type="file" accept=".pdf,application/pdf">
+        <span class="dz-icon" aria-hidden="true">📄</span>
+        <strong id="dzText">Choose your Google Pay statement PDF</strong>
+        <span class="muted small">or drop it here · max 10 MB · read on this computer only</span>
+      </label>
+
+      <div id="importReview" class="import-review" hidden>
+        <p id="importSummary" class="import-summary"></p>
+        <div class="import-head" aria-hidden="true">
+          <span></span><span>Date</span><span>Paid to / received from</span><span>Amount</span><span>Category</span>
+        </div>
+        <div id="importRows" class="import-rows"></div>
+        <label class="check"><input id="rememberRules" type="checkbox" checked>
+          Remember my categories for these payees next time</label>
+      </div>
+
+      <p id="importError" class="form-error" role="alert"></p>
+      <button class="btn primary block" type="submit" id="importBtn" disabled>Import</button>
+    </form>
+  </div>
+
+  <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+</body>
+</html>
