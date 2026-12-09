@@ -108,6 +108,8 @@ def test_export_download(app: WebApp) -> None:
         ("POST", "/api/scrape", {"source": "books", "pages": 99}, "between 1 and 20"),
         ("POST", "/api/scrape", {"source": "books", "pages": True}, "whole number"),
         ("POST", "/api/scrape", {"source": "arxiv"}, "needs a topic"),
+        ("POST", "/api/scrape", {"source": "arxiv", "topic": "x", "max_results": 501},
+         "between 1 and 500"),
         ("POST", "/api/scrape", {"source": "arxiv", "topic": "x", "category": "cs.AI OR 1"},
          "not an arXiv category"),
         ("GET", "/api/records?source=../../etc", None, "'source' must be one of"),

@@ -3,7 +3,7 @@
 // (never innerHTML): a quote containing <script> stays harmless text.
 "use strict";
 
-const PAGE_SIZE = { books: 24, quotes: 18, arxiv: 15 };
+const PAGE_SIZE = { books: 24, quotes: 18, arxiv: 20 };
 const state = {
   tab: "overview",
   offsets: { books: 0, quotes: 0, arxiv: 0 },
@@ -96,7 +96,10 @@ function pager(containerId, source, total, reload) {
       text: "← Previous", disabled: page <= 1,
       onclick: () => { state.offsets[source] = Math.max(0, offset - size); reload(); },
     }),
-    el("span", { class: "muted", text: `Page ${page} of ${pages}` }),
+    el("span", {
+      class: "muted",
+      text: `Page ${page} of ${pages} · showing ${offset + 1}–${Math.min(offset + size, total)} of ${number.format(total)}`,
+    }),
     el("button", {
       text: "Next →", disabled: page >= pages,
       onclick: () => { state.offsets[source] = offset + size; reload(); },
@@ -148,7 +151,7 @@ async function loadOverview() {
   const body = document.getElementById("runs-body");
   body.replaceChildren();
   if (!data.runs.length) {
-    body.append(el("tr", {}, el("td", { colspan: 7, class: "muted", text: "No runs yet. Start a scrape on the left." })));
+    body.append(el("tr", {}, el("td", { colspan: 8, class: "muted", text: "No runs yet. Start a scrape on the left." })));
   }
   for (const run of data.runs) {
     const status = run.error
@@ -157,6 +160,7 @@ async function loadOverview() {
     body.append(el("tr", {}, [
       el("td", { text: when(run.started_at) }),
       el("td", { text: run.source }),
+      el("td", { text: number.format(run.new + run.updated + run.unchanged) }),
       el("td", { text: run.pages }),
       el("td", { text: run.new }),
       el("td", { text: run.updated }),
@@ -189,7 +193,11 @@ async function startScrape(payload) {
 
 function jobText(job) {
   const counts = `${job.new} new · ${job.updated} updated · ${job.unchanged} unchanged`;
-  return `Scraping ${job.label} — page ${job.pages || 1}… (${counts})`;
+  if (job.source === "arxiv") {
+    const done = job.new + job.updated + job.unchanged;
+    return `Scraping ${job.label} — ${done} papers so far, request ${job.pages + 1}… (${counts})`;
+  }
+  return `Scraping ${job.label} — page ${job.pages + 1}… (${counts})`;
 }
 
 function watchJob() {

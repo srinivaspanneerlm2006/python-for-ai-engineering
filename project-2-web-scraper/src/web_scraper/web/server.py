@@ -49,7 +49,7 @@ logger = logging.getLogger(__name__)
 
 MAX_BODY_BYTES = 16 * 1024
 MAX_UI_PAGES = 20
-MAX_UI_PAPERS = 100
+MAX_UI_PAPERS = 500  # 10 arXiv requests x 3 s apart: about 30 s
 ALLOWED_HOSTNAMES = frozenset({"127.0.0.1", "localhost", "[::1]"})
 STATIC_FILES = {  # URL path -> (file name in web/static, content type)
     "/": ("index.html", "text/html; charset=utf-8"),
