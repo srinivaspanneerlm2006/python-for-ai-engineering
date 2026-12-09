@@ -1,0 +1,85 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/lwwFx0zuCS4g971Be78Ia1ZP8oE</id>
+  <title>arXiv Query: search_query=all:"retrieval augmented generation" AND cat:cs.AI&amp;id_list=&amp;start=0&amp;max_results=3</title>
+  <updated>2026-12-09T04:20:19Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=all:%22retrieval+augmented+generation%22+AND+cat:cs.AI&amp;start=0&amp;max_results=3&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>3</opensearch:itemsPerPage>
+  <opensearch:totalResults>3278</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2612.13150v1</id>
+    <title>Agentic-Grep: Grep-Centric Context Management with Feedback-Trained Reranking for Software Issue Localization</title>
+    <updated>2026-12-08T13:18:06Z</updated>
+    <link href="https://arxiv.org/abs/2612.13150v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2612.13150v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Software issue localization is essential to bug repair, and coding agents are increasingly capable of performing it through iterative repository search and code inspection. Traditional code retrieval-augmented generation (RAG) must build an index for each repository and update it as code changes, which incurs substantial overhead. Instead, agentic code retrieval commonly runs grep directly on the current working tree, so searches reflect edits without index maintenance. However, grep returns unranked results that can introduce substantial irrelevant context and increase token consumption. We propose Agentic-Grep, a grep-centric retrieval framework with trajectory-aware context management and feedback-trained reranking. It generates candidates with grep, then uses the current trajectory context to prioritize matches, optionally expand evidence, and account for code already shown in earlier turns. To prioritize results that help the agent at its current step rather than relying on query-code relevance alone, we train the reranker using feedback from subsequent views, edits, tests, and patches. On LocBench, Agentic-Grep cuts estimated cost to 40.3% of plain grep's and model calls by 42.2% while achieving the highest NDCG among evaluated agents; on SWE-bench Verified, it resolves the most issues with 10% fewer tokens than plain grep. These results show that trajectory-aware ranking makes grep more effective and economical by reducing irrelevant and repeated context.</summary>
+    <category term="cs.SE" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-12-08T13:18:06Z</published>
+    <arxiv:primary_category term="cs.SE"/>
+    <author>
+      <name>Yicheng Tao</name>
+    </author>
+    <author>
+      <name>Jun Araki</name>
+    </author>
+    <author>
+      <name>Lukas Lange</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2612.12791v1</id>
+    <title>NeuroLens: An Evidence-Grounded, Self-Updating Retrieval-Augmented Generation Workbench for Parkinson's Disease Literature</title>
+    <updated>2026-12-08T09:16:46Z</updated>
+    <link href="https://arxiv.org/abs/2612.12791v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2612.12791v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>The Parkinson's disease (PD) literature is growing faster than any single researcher can read: PubMed indexes more than 150,000 PD publications since 2000, and close to 11,000 appeared in 2025 alone. General-purpose large language models (LLMs) can summarise this literature fluently, but they often produce claims that cannot be traced to a source. We present NeuroLens, an open web workbench that couples a domain-specific retrieval-augmented generation (RAG) pipeline with literature analytics and an evidence-linked paper reader. NeuroLens indexes open-access PD full texts from PubMed Central using section- and table-aware chunking, retrieves evidence with a hybrid of dense vectors (bge-small-en-v1.5 in Qdrant) and BM25 fused with Reciprocal Rank Fusion, and re-scores candidates with an ONNX cross-encoder before a hosted LLM writes a structured answer in which every claim carries a numbered citation. Each citation resolves to the exact source passage, and one click opens the original paper at that passage, as a PDF with the match highlighted or as structured section-by-section text. When the retrieved evidence does not support an answer, the system says so instead of generating one. A scheduled job ingests newly published PubMed/PMC records daily or weekly, and an analytics workspace charts publication trends from 2000 to 2026 for 12 PD sub-fields. On a 30-question retrieval benchmark run on the production models and index, the full hybrid pipeline ranked an expected paper first for 61 percent of answerable questions and within the top three for 87 percent (MRR 0.74), outperforming BM25-only and dense-only retrieval; comparison-style questions were the hardest. An optional guardrail declined all seven unanswerable questions before generation, at the cost of one false refusal among 23 answerable ones. NeuroLens is available at https://neurolens.duckdns.org/.</summary>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-12-08T09:16:46Z</published>
+    <arxiv:primary_category term="cs.AI"/>
+    <author>
+      <name>Harshit Kumar</name>
+    </author>
+    <author>
+      <name>Saptarshi Bej</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2612.12639v1</id>
+    <title>Poisoning Multimodal RAG Through Visual Content Alone: Attacks, Analysis, and Defenses</title>
+    <updated>2026-12-08T07:36:08Z</updated>
+    <link href="https://arxiv.org/abs/2612.12639v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2612.12639v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Multimodal retrieval-augmented generation (RAG) is vulnerable to visual knowledge poisoning when retrieved images misrepresent query-relevant facts. Prior work on multimodal RAG poisoning largely targets these systems through textual payloads, such as manipulated captions or text embedded in images, and reports aggregate attack success rates (ASRs), which obscure how often poisoned evidence overturns otherwise correct answers. Meanwhile, existing image factuality benchmarks overlook how entity and question context shape judgments. To this end, we present Vis-Poison, a novel purely visual knowledge poisoning attack, together with a knowledge-aware evaluation that defines two knowledge regimes based on whether the generator answers correctly without retrieval. To assess how well multimodal large language models (MLLMs) detect visual misinformation, we introduce the Visual Evidence Factuality Benchmark (VEF-Bench), comprising 1,260 factual--counterfactual image pairs, and evaluate MLLMs under progressively richer entity and question context. Building on this capability, we propose a defense that screens retrieved images for factual errors before generation. On two 30K-entry knowledge bases, black-box end-to-end ASRs range from 53.2% to 59.7%, reaching 76.6% in evaluated gray-box settings; given poisoned images, all five black-box generators yield the attacker-desired answer on over 60% of questions answered correctly without retrieval. Across six MLLMs, incorporating entity names and questions raises average visual factuality F1 from 27.1% to 47.6%. Applying this context-aware screening reduces average end-to-end ASR from 56.0% to 33.3%. These findings expose a substantial gap between consuming visual knowledge and verifying its factuality, highlighting visual factual discernment as critical for secure multimodal RAG.</summary>
+    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.AI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-12-08T07:36:08Z</published>
+    <arxiv:primary_category term="cs.CV"/>
+    <author>
+      <name>Rujin Liang</name>
+    </author>
+    <author>
+      <name>Siyuan Chen</name>
+    </author>
+    <author>
+      <name>Zhongpu Chen</name>
+    </author>
+    <author>
+      <name>Zhenzhu Chen</name>
+    </author>
+    <author>
+      <name>Zhi-Jie Wang</name>
+    </author>
+    <author>
+      <name>Yu Zhao</name>
+    </author>
+    <author>
+      <name>Yuhao Lei</name>
+    </author>
+    <author>
+      <name>Xin Miao</name>
+    </author>
+  </entry>
+</feed>

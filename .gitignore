@@ -14,6 +14,10 @@ dist/
 *.db-journal
 *.db.log
 *.json.tmp
+*.tmp
+
+# Scraper exports
+out/
 
 # Editors / OS
 .vscode/

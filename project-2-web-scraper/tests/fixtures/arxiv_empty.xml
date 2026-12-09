@@ -1,0 +1,10 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/wlEoHt1cOz1IM3rCpa41K6N3OmI</id>
+  <title>arXiv Query: search_query=all:"zzqxjvk nonexistent topic"&amp;id_list=&amp;start=0&amp;max_results=3</title>
+  <updated>2026-12-09T04:20:23Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=all:%22zzqxjvk+nonexistent+topic%22&amp;start=0&amp;max_results=3&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>3</opensearch:itemsPerPage>
+  <opensearch:totalResults>0</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+</feed>

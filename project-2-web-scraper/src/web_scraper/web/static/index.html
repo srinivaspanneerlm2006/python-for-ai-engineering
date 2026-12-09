@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Web Scraper</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">⌁</span>
+      <div>
+        <h1>Web Scraper</h1>
+        <p class="sub">Polite data collection · Project 2</p>
+      </div>
+    </div>
+    <nav class="tabs" role="tablist" aria-label="Sections">
+      <button role="tab" data-tab="overview" aria-selected="true">Overview</button>
+      <button role="tab" data-tab="papers" aria-selected="false">AI papers</button>
+      <button role="tab" data-tab="books" aria-selected="false">Books</button>
+      <button role="tab" data-tab="quotes" aria-selected="false">Quotes</button>
+    </nav>
+  </header>
+
+  <div id="job-banner" class="job-banner" hidden>
+    <span class="spinner" aria-hidden="true"></span>
+    <span id="job-text">Scraping…</span>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <main>
+    <!-- ================= Overview ================= -->
+    <section id="tab-overview" class="tab-panel">
+      <div class="stats">
+        <article class="stat">
+          <span class="stat-label">AI papers</span>
+          <strong class="stat-value" id="count-arxiv">0</strong>
+          <span class="stat-note">from arXiv's official API</span>
+        </article>
+        <article class="stat">
+          <span class="stat-label">Books</span>
+          <strong class="stat-value" id="count-books">0</strong>
+          <span class="stat-note">books.toscrape.com · HTML</span>
+        </article>
+        <article class="stat">
+          <span class="stat-label">Quotes</span>
+          <strong class="stat-value" id="count-quotes">0</strong>
+          <span class="stat-note">JSON API + JavaScript page</span>
+        </article>
+      </div>
+
+      <div class="grid-2">
+        <article class="card">
+          <h2>Start a scrape</h2>
+          <p class="muted">Fetches pages politely (1 s gap, 3 s for arXiv), validates every record,
+            skips duplicates and saves to SQLite.</p>
+          <form id="scrape-form" class="form">
+            <label>Source
+              <select name="source" id="scrape-source">
+                <option value="arxiv">AI papers (arXiv API)</option>
+                <option value="books">Books (static HTML)</option>
+                <option value="quotes">Quotes (JSON API)</option>
+                <option value="quotes-js">Quotes (JavaScript page, browser)</option>
+              </select>
+            </label>
+            <div class="arxiv-only">
+              <label>Topic
+                <input name="topic" placeholder="e.g. retrieval augmented generation" maxlength="200">
+              </label>
+              <div class="row">
+                <label>Category
+                  <select name="category">
+                    <option value="">Any</option>
+                    <option value="cs.AI">cs.AI · Artificial Intelligence</option>
+                    <option value="cs.CL">cs.CL · Language (NLP)</option>
+                    <option value="cs.LG">cs.LG · Machine Learning</option>
+                    <option value="cs.CV">cs.CV · Computer Vision</option>
+                    <option value="cs.IR">cs.IR · Information Retrieval</option>
+                    <option value="stat.ML">stat.ML · Statistics ML</option>
+                  </select>
+                </label>
+                <label>Max papers
+                  <input name="max_results" type="number" min="1" max="100" value="20">
+                </label>
+              </div>
+            </div>
+            <label class="pages-only">Pages
+              <input name="pages" type="number" min="1" max="20" value="3">
+            </label>
+            <button class="primary" type="submit" id="scrape-btn">Start scrape</button>
+          </form>
+        </article>
+
+        <article class="card">
+          <h2>Recent runs</h2>
+          <div class="table-wrap">
+            <table class="table">
+              <thead><tr><th>When</th><th>Source</th><th>Pages</th><th>New</th>
+                <th>Updated</th><th>Same</th><th>Status</th></tr></thead>
+              <tbody id="runs-body"></tbody>
+            </table>
+          </div>
+          <p class="muted small" id="db-path"></p>
+        </article>
+      </div>
+    </section>
+
+    <!-- ================= Papers ================= -->
+    <section id="tab-papers" class="tab-panel" hidden>
+      <article class="card">
+        <h2>Search arXiv</h2>
+        <form id="paper-search" class="form inline">
+          <input name="topic" placeholder="Search a research topic…" maxlength="200" required>
+          <select name="category" aria-label="Category">
+            <option value="">All categories</option>
+            <option value="cs.AI">cs.AI</option>
+            <option value="cs.CL">cs.CL</option>
+            <option value="cs.LG">cs.LG</option>
+            <option value="cs.CV">cs.CV</option>
+            <option value="cs.IR">cs.IR</option>
+            <option value="stat.ML">stat.ML</option>
+          </select>
+          <select name="sort" aria-label="Sort">
+            <option value="recent">Newest first</option>
+            <option value="relevance">Most relevant</option>
+          </select>
+          <select name="limit" aria-label="Results">
+            <option>10</option><option>20</option><option>50</option>
+          </select>
+          <button class="primary" type="submit">Search</button>
+        </form>
+        <p class="muted small">Live search: one request to arXiv's official API. Results are not
+          saved until you click <em>Save these</em>.</p>
+      </article>
+
+      <div class="toolbar">
+        <div class="segmented" role="group" aria-label="Paper view">
+          <button data-papers-view="live" aria-pressed="true">Search results</button>
+          <button data-papers-view="saved" aria-pressed="false">Saved papers</button>
+        </div>
+        <div class="toolbar-right">
+          <span class="muted" id="papers-summary"></span>
+          <button id="papers-save" class="ghost" hidden>Save these</button>
+          <a class="ghost button" href="/api/export?source=arxiv&format=csv">CSV</a>
+          <a class="ghost button" href="/api/export?source=arxiv&format=json">JSON</a>
+        </div>
+      </div>
+      <div id="papers-list" class="paper-list"></div>
+      <div class="pager" id="papers-pager"></div>
+    </section>
+
+    <!-- ================= Books ================= -->
+    <section id="tab-books" class="tab-panel" hidden>
+      <div class="toolbar">
+        <form id="books-filter" class="form inline">
+          <input name="q" placeholder="Search titles…" maxlength="200">
+          <select name="sort" aria-label="Sort">
+            <option value="">As scraped</option>
+            <option value="title">Title A–Z</option>
+            <option value="price">Price: low to high</option>
+            <option value="-price">Price: high to low</option>
+            <option value="-rating">Rating: best first</option>
+          </select>
+          <select name="min_rating" aria-label="Minimum rating">
+            <option value="0">Any rating</option>
+            <option value="3">★★★ and up</option>
+            <option value="4">★★★★ and up</option>
+            <option value="5">★★★★★ only</option>
+          </select>
+          <label class="check"><input type="checkbox" name="in_stock" value="1"> In stock</label>
+        </form>
+        <div class="toolbar-right">
+          <span class="muted" id="books-summary"></span>
+          <a class="ghost button" href="/api/export?source=books&format=csv">CSV</a>
+          <a class="ghost button" href="/api/export?source=books&format=json">JSON</a>
+        </div>
+      </div>
+      <div id="books-grid" class="book-grid"></div>
+      <div class="pager" id="books-pager"></div>
+    </section>
+
+    <!-- ================= Quotes ================= -->
+    <section id="tab-quotes" class="tab-panel" hidden>
+      <div class="toolbar">
+        <form id="quotes-filter" class="form inline">
+          <input name="q" placeholder="Search quotes or authors…" maxlength="200">
+          <select name="sort" aria-label="Sort">
+            <option value="">As scraped</option>
+            <option value="author">Author A–Z</option>
+          </select>
+        </form>
+        <div class="toolbar-right">
+          <span class="muted" id="quotes-summary"></span>
+          <a class="ghost button" href="/api/export?source=quotes&format=csv">CSV</a>
+          <a class="ghost button" href="/api/export?source=quotes&format=json">JSON</a>
+        </div>
+      </div>
+      <div id="quote-tags" class="chips"></div>
+      <div id="quotes-list" class="quote-grid"></div>
+      <div class="pager" id="quotes-pager"></div>
+    </section>
+  </main>
+
+  <footer class="footer muted small">
+    Only allowlisted hosts · timeouts · rate limits · retries with backoff · runs on 127.0.0.1
+  </footer>
+</body>
+</html>
