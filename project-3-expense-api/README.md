@@ -1,5 +1,7 @@
 # Expense API
 
+[![Expense API CI](https://github.com/srinivaspanneerlm2006/python-for-ai-engineering/actions/workflows/expense-api.yml/badge.svg)](https://github.com/srinivaspanneerlm2006/python-for-ai-engineering/actions/workflows/expense-api.yml)
+
 Project 3 of my [*Python for AI Engineering*](../README.md) roadmap: the Project 1
 Expense Tracker domain as a REST API, built with FastAPI and PostgreSQL (in Docker).
 Each user logs in and sees only their own data. Later milestones add quality work
@@ -14,7 +16,9 @@ and deployment.
   and month, a monthly summary, and one error format for everything (RFC 9457 problem+json)
 - **M4 Auth ✅**: users, Argon2id password hashing, JWT login tokens (OAuth2 password
   flow), every transaction and budget belongs to one user, others get 404
-- M5–M6: quality, shipping
+- **M5 Quality ✅**: request ids + one log line per request (text or JSON, no secrets),
+  CORS for named front-ends, GitHub Actions CI with a real PostgreSQL, faster tests
+- M6: shipping
 
 ## Run
 Needs [uv](https://docs.astral.sh/uv/) and Docker.
@@ -108,15 +112,33 @@ sql_repository.py  PostgreSQL versions: WHERE / ORDER BY / GROUP BY / upsert run
 db.py              tables as classes + CHECK constraints      migrations/  Alembic versions
 config.py          Settings from environment / .env (password is a SecretStr)
 schemas.py         Pydantic: TransactionCreate / Update / Out   domain.py  kinds, categories, paise
-main.py            create_app(): picks the storage, error handlers   app.py  the server's app
+main.py            create_app(): storage, services, error handlers, middleware, CORS
+app.py             the server's app: reads .env, sets up logging
+logging_config.py  text / JSON log lines with the request id;  api/middleware.py  request log
 ```
+## Logs, request ids, CORS
+Every response has an `X-Request-ID` header (a caller's own safe id is kept). Each request
+writes one log line with that id, method, path, status, time and user id. Bodies, tokens,
+query strings and emails are never logged. A 500 error tells the user its request id.
+```
+LOG_FORMAT=json uv run fastapi dev     # {"level": "INFO", "message": "POST /transactions -> 201", ...}
+```
+Browser front-ends on other origins must be listed: `CORS_ORIGINS=http://localhost:5173`.
+`*` is refused on purpose. CORS only limits browsers; the JWT login protects the data.
+
+## Continuous integration
+`.github/workflows/expense-api.yml` runs on every push / pull request touching this project:
+`uv sync --locked`, ruff, mypy, `alembic upgrade head` + `alembic check` (models and
+migrations agree), and all tests against a real PostgreSQL 18 service. `REQUIRE_POSTGRES=1`
+makes a missing database fail the build instead of skipping those tests.
+
 Secrets: `.env` is git-ignored; only `.env.example` (no real password) is in the repository.
 `JWT_SECRET` signs every token: anyone who has it can log in as anyone, so it is long,
 random and only in `.env`.
 
 ## Quality checks
 ```
-uv run pytest                    # 249 tests; API tests run on memory AND PostgreSQL
+uv run pytest                    # 283 tests; API tests run on memory AND PostgreSQL
 uv run pytest -m "not postgres"  # without Docker
 uv run ruff check . && uv run mypy
 ```

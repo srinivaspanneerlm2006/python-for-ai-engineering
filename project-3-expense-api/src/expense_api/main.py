@@ -14,11 +14,13 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from pwdlib import PasswordHash
 from sqlalchemy.orm import sessionmaker
 
 from expense_api.api import auth, budgets, reports, system, transactions
 from expense_api.api.deps import Services
+from expense_api.api.middleware import log_requests
 from expense_api.api.problems import install_problem_handlers
 from expense_api.config import Settings
 from expense_api.db import make_engine
@@ -68,6 +70,16 @@ def jwt_secret(settings: Settings, storage: Storage) -> str:
     )
 
 
+def build_services(
+    storage: Storage, settings: Settings, password_hasher: PasswordHash | None = None
+) -> Services:
+    """Every service the routes use, wired to one storage. Routes find them on app.state,
+    so tests can give one app a fresh, empty storage before each test."""
+    tokens = TokenService(jwt_secret(settings, storage), settings.access_token_minutes)
+    auth_service = AuthService(storage, password_hasher or default_password_hasher(), tokens)
+    return Services.build(storage, auth_service)
+
+
 def create_app(
     storage: Storage | None = None,
     settings: Settings | None = None,
@@ -78,17 +90,37 @@ def create_app(
     cleanup: Callable[[], None] = lambda: None  # noqa: E731
     if storage is None:
         storage, cleanup = build_storage(settings)
-    tokens = TokenService(jwt_secret(settings, storage), settings.access_token_minutes)
-    auth_service = AuthService(storage, password_hasher or default_password_hasher(), tokens)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield  # the server runs here
         cleanup()  # on shutdown: close pooled database connections
 
-    app = FastAPI(title="Expense API", version="0.4.0", description=DESCRIPTION, lifespan=lifespan)
-    app.state.services = Services.build(storage, auth_service)
+    app = FastAPI(title="Expense API", version="0.5.0", description=DESCRIPTION, lifespan=lifespan)
+    app.state.services = build_services(storage, settings, password_hasher)
     for module in (system, auth, transactions, budgets, reports):
         app.include_router(module.router)
     install_problem_handlers(app)
+    # Middleware added LAST runs FIRST (outermost): CORS wraps the request logger.
+    app.middleware("http")(log_requests)
+    if settings.cors_origins:
+        add_cors(app, settings.cors_origins)
     return app
+
+
+def add_cors(app: FastAPI, origins: list[str]) -> None:
+    """Let web pages on `origins` call this API from the browser.
+
+    The BROWSER enforces CORS, not the server: a page on evil.example cannot read our
+    responses unless we name it here. Scripts, phones and curl ignore CORS entirely,
+    so this is not a login system; JWT still protects the data.
+    allow_credentials=False: we use Bearer tokens, not cookies.
+    """
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+        expose_headers=["Location", "X-Request-ID"],  # readable by the page's JavaScript
+        max_age=600,  # the browser may cache the preflight answer for 10 minutes
+    )

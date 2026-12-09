@@ -5,6 +5,14 @@
         then get_transactions(request), then the route itself.
 
 The services are built once in create_app() and kept on app.state.
+
+def vs async def (the sync/async lesson, applied):
+  FastAPI runs every plain `def` dependency in a worker THREAD, so it cannot block the
+  event loop. The getters below only read an attribute: no waiting at all, so a thread
+  hop is pure overhead. They are `async def` and run directly on the event loop.
+  current_user() looks the user up in the DATABASE (blocking I/O with our sync
+  SQLAlchemy), so it stays `def` and runs in a thread. `async def` + a blocking call
+  inside would freeze every request (demo #4).
 """
 
 from dataclasses import dataclass
@@ -32,9 +40,13 @@ class Services:
                    ReportService(storage, budgets))  # fmt: skip
 
 
-def get_services(request: Request) -> Services:
+def services_of(request: Request) -> Services:
     services: Services = request.app.state.services
     return services
+
+
+async def get_services(request: Request) -> Services:
+    return services_of(request)
 
 
 AllServices = Annotated[Services, Depends(get_services)]
@@ -45,25 +57,29 @@ bearer_token = OAuth2PasswordBearer(tokenUrl="/auth/token", auto_error=False)
 
 
 def current_user(
-    services: AllServices, token: Annotated[str | None, Depends(bearer_token)]
+    request: Request,
+    services: AllServices,
+    token: Annotated[str | None, Depends(bearer_token)],
 ) -> UserRecord:
-    return services.auth.current_user(token)
+    user = services.auth.current_user(token)
+    request.state.user_id = user.id  # for the request log line (never the email)
+    return user
 
 
-def get_auth(request: Request) -> AuthService:
-    return get_services(request).auth
+async def get_auth(request: Request) -> AuthService:
+    return services_of(request).auth
 
 
-def get_transactions(request: Request) -> TransactionService:
-    return get_services(request).transactions
+async def get_transactions(request: Request) -> TransactionService:
+    return services_of(request).transactions
 
 
-def get_budgets(request: Request) -> BudgetService:
-    return get_services(request).budgets
+async def get_budgets(request: Request) -> BudgetService:
+    return services_of(request).budgets
 
 
-def get_reports(request: Request) -> ReportService:
-    return get_services(request).reports
+async def get_reports(request: Request) -> ReportService:
+    return services_of(request).reports
 
 
 CurrentUser = Annotated[UserRecord, Depends(current_user)]

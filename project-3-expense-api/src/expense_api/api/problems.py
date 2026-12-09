@@ -118,8 +118,10 @@ def install_problem_handlers(app: FastAPI) -> None:
         no SQL, no file paths): those help attackers, not users."""
         # exc_info=error: we are not inside an `except` block, so hand the error over
         # explicitly, or the log would say "NoneType: None" instead of the traceback.
+        request_id = getattr(request.state, "request_id", "-")
         logger.error("Unhandled error on %s %s", request.method, request.url.path, exc_info=error)
         return problem_response(
             500, "/problems/internal-error", "Internal server error",
-            "Something went wrong on our side. It has been logged.",
+            f"Something went wrong on our side. It has been logged with id {request_id}.",
+            headers={"X-Request-ID": request_id},
         )  # fmt: skip

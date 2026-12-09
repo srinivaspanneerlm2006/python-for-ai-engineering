@@ -11,6 +11,7 @@ M4: `client` is LOGGED IN as sri@example.com (Authorization header already set);
 `anon` is the same app with no login; `other` is a second user, Amma, on the same app.
 """
 
+import os
 from argparse import Namespace
 from collections.abc import Iterator
 
@@ -27,7 +28,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from expense_api.config import Settings
 from expense_api.db import make_engine
-from expense_api.main import create_app
+from expense_api.main import build_services, create_app
 from expense_api.repository import Storage, memory_storage
 from expense_api.sql_repository import postgres_storage
 
@@ -78,12 +79,21 @@ def pg_engine() -> Iterator[Engine]:
         with admin.connect() as conn:
             conn.execute(text("SELECT 1"))
     except (RuntimeError, OperationalError) as error:
-        pytest.skip(f"PostgreSQL not available ({type(error).__name__}): docker compose up -d")
+        reason = f"PostgreSQL not available ({type(error).__name__}): docker compose up -d"
+        # On a laptop, no Docker = skip. In CI (REQUIRE_POSTGRES=1), a database that is
+        # missing must FAIL the build: silently skipping half the tests looks like a pass.
+        if os.environ.get("REQUIRE_POSTGRES") == "1":
+            pytest.fail(reason)
+        pytest.skip(reason)
     name = scratch_database(settings)
     with admin.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
         exists = conn.scalar(text("SELECT 1 FROM pg_database WHERE datname = :n"), {"n": name})
         if not exists:
             conn.execute(text(f'CREATE DATABASE "{name}"'))  # name comes from our settings
+        # TEST DATABASE ONLY: COMMIT returns before the data is flushed to disk. A crash
+        # could lose the last moments of test data, which nobody cares about; commits get
+        # much faster. Never do this for real data. (Applies to connections opened after.)
+        conn.execute(text(f'ALTER DATABASE "{name}" SET synchronous_commit = off'))
     admin.dispose()
     migrate(name)
     engine = make_engine(settings.database_url(name))
@@ -93,9 +103,14 @@ def pg_engine() -> Iterator[Engine]:
 
 @pytest.fixture
 def pg_sessions(pg_engine: Engine) -> sessionmaker[Session]:
-    """Empty table before each test; RESTART IDENTITY makes ids start at 1 again."""
+    """Empty tables before each test, ids back to 1.
+
+    DELETE, not TRUNCATE: TRUNCATE rebuilds the table files (fast for big tables, slow
+    for our tiny ones). Deleting users removes their rows too (ON DELETE CASCADE)."""
     with pg_engine.begin() as conn:
-        conn.execute(text("TRUNCATE transactions, budgets, users RESTART IDENTITY"))
+        conn.execute(text("DELETE FROM users"))
+        conn.execute(text("ALTER TABLE users ALTER COLUMN id RESTART"))
+        conn.execute(text("ALTER TABLE transactions ALTER COLUMN id RESTART"))
     return sessionmaker(pg_engine, expire_on_commit=False)
 
 
@@ -107,9 +122,18 @@ def storage(request: pytest.FixtureRequest) -> Storage:
     return postgres_storage(sessions)
 
 
+@pytest.fixture(scope="session")
+def shared_app() -> FastAPI:
+    """ONE app for the whole test run. FastAPI prepares each route on its first request
+    (~5 ms per route per app); building a new app for every test repeated that ~250 times."""
+    return new_app()
+
+
 @pytest.fixture
-def app(storage: Storage) -> FastAPI:
-    return new_app(storage)
+def app(shared_app: FastAPI, storage: Storage) -> FastAPI:
+    """The shared app, but with a fresh, empty storage: tests never see each other's data."""
+    shared_app.state.services = build_services(storage, TEST_SETTINGS, FAST_HASHER)
+    return shared_app
 
 
 @pytest.fixture

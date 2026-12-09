@@ -217,13 +217,16 @@ def test_real_hasher_is_strong_argon2id() -> None:
     assert hashed.startswith("$argon2id$") and "m=65536,t=3,p=4" in hashed
 
 
-def test_jwt_secret_is_required_with_postgres() -> None:
+def test_jwt_secret_is_required_with_postgres(monkeypatch: pytest.MonkeyPatch) -> None:
+    # CI sets JWT_SECRET as an environment variable; remove it, or this test sees a secret.
+    monkeypatch.delenv("JWT_SECRET", raising=False)
     no_secret = Settings(_env_file=None, postgres_password="x")  # type: ignore[call-arg]
     with pytest.raises(RuntimeError, match="JWT_SECRET is not set"):
         create_app(settings=no_secret)
 
 
-def test_memory_storage_works_without_a_secret() -> None:
+def test_memory_storage_works_without_a_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("JWT_SECRET", raising=False)
     no_secret = Settings(_env_file=None, expense_api_storage="memory")  # type: ignore[call-arg]
     with TestClient(new_app(memory_storage(), settings=no_secret)) as anon:
         register(anon, "sri@example.com")

@@ -21,12 +21,14 @@ You are my Python engineering mentor and implementation assistant.
 - Never hardcode secrets; config from environment. `JWT_SECRET` (>= 32 chars) is required with PostgreSQL.
 - Every repository method for user data takes `user_id`; another user's row is a 404 (never 403). Tests: `client` (Sri), `other` (Amma), `anon` in tests/conftest.py.
 - Review every Alembic autogenerate by hand: it misses primary-key changes and data problems.
-- Commands: `uv run alembic upgrade head`, `uv run pytest` (postgres-marked tests need Docker), `uv run ruff check .`, `uv run ruff format .`, `uv run mypy`, `uv run fastapi dev`
+- CI: `.github/workflows/expense-api.yml` at the monorepo root (Postgres service, REQUIRE_POSTGRES=1). Tests must not depend on the laptop's .env: clear env vars with monkeypatch when a test needs them absent.
+- Never log bodies, tokens, query strings or emails; log via `logging.getLogger(__name__)`.
+- Commands: `uv run alembic upgrade head`, `uv run alembic check`, `uv run pytest` (postgres-marked tests need Docker), `uv run ruff check .`, `uv run ruff format .`, `uv run mypy`, `uv run fastapi dev`
 
 ## Milestones
 - [x] M1 FastAPI basics: routing, Pydantic request/response schemas, CRUD (in-memory repository), status codes, OpenAPI docs, TestClient tests
 - [x] M2 PostgreSQL: Docker Compose, SQLAlchemy 2.0, Alembic migrations, repository swap
 - [x] M3 API design: filtering, pagination, sorting, monthly summary + budgets, consistent error format
 - [x] M4 Auth: users, password hashing, JWT (OAuth2 password flow), each user sees only their own data
-- [ ] M5 Quality: settings from env, logging, tests against real Postgres, CORS
+- [x] M5 Quality: settings from env, logging, tests against real Postgres, CORS
 - [ ] M6 Ship: Dockerfile, compose (api + db), README, final review
