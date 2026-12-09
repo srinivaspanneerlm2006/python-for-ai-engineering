@@ -1,31 +1,77 @@
-"""Business rules. No HTTP here: the same service could serve a CLI or a job queue.
+"""Business rules. No HTTP here: the same services could serve a CLI or a job queue.
 
-router (HTTP: JSON, status codes) -> TransactionService (rules) -> repository (storage)
+router (HTTP: JSON, status codes) -> services (rules) -> repositories (storage)
+
+    TransactionService  create / read / filter / update / delete transactions
+    BudgetService       spending limits per expense category per month, and how much is used
+    ReportService       the monthly summary: totals, per category, budgets
 """
 
+from collections.abc import Callable
 from dataclasses import replace
+from datetime import date, timedelta
 
-from expense_api.domain import check_category, paise_to_text, to_paise
+from expense_api.domain import (
+    Category,
+    Kind,
+    check_budget_category,
+    check_category,
+    month_bounds,
+    month_of,
+    month_text,
+    parse_month,
+    to_paise,
+)
 from expense_api.errors import NotFoundError
-from expense_api.repository import NewTransaction, TransactionRecord, TransactionRepository
+from expense_api.repository import (
+    BudgetRecord,
+    CategoryTotal,
+    NewTransaction,
+    Storage,
+    TransactionFilter,
+    TransactionRecord,
+    TransactionRepository,
+)
 from expense_api.schemas import (
+    BudgetIn,
+    BudgetOut,
+    CategoryTotalOut,
+    Money,
+    MonthSummary,
     TransactionCreate,
     TransactionOut,
     TransactionPage,
+    TransactionQuery,
     TransactionUpdate,
 )
 
+Today = Callable[[], date]
+
 
 def to_out(record: TransactionRecord) -> TransactionOut:
+    money = Money.of(record.amount_paise)
     return TransactionOut(
         id=record.id,
         kind=record.kind,
         category=record.category,
-        amount=paise_to_text(record.amount_paise),
-        amount_paise=record.amount_paise,
+        amount=money.amount,
+        amount_paise=money.amount_paise,
         occurred_on=record.occurred_on,
         note=record.note,
     )
+
+
+def to_filter(query: TransactionQuery) -> TransactionFilter:
+    """API words -> storage words. The API's `end` is inclusive (people say "1st to 31st");
+    storage ranges are half-open, so the end moves one day later."""
+    if query.kind is not None and query.category is not None:
+        check_category(query.kind, query.category)  # ?kind=income&category=food: never matches
+    start, end = query.start, query.end
+    if query.month is not None:
+        start, end = month_bounds(parse_month(query.month))
+    elif end is not None:
+        end = end + timedelta(days=1)
+    return TransactionFilter(query.kind, query.category, start, end, query.q)
 
 
 class TransactionService:
@@ -48,10 +94,15 @@ class TransactionService:
     def get(self, transaction_id: int) -> TransactionOut:
         return to_out(self._get_record(transaction_id))
 
-    def list(self, *, limit: int, offset: int) -> TransactionPage:
-        records, total = self.repository.list(limit=limit, offset=offset)
+    def search(self, query: TransactionQuery) -> TransactionPage:
+        records, total = self.repository.search(
+            to_filter(query), sort=query.sort, limit=query.limit, offset=query.offset
+        )
         return TransactionPage(
-            items=[to_out(r) for r in records], total=total, limit=limit, offset=offset
+            items=[to_out(r) for r in records],
+            total=total,
+            limit=query.limit,
+            offset=query.offset,
         )
 
     def update(self, transaction_id: int, changes: TransactionUpdate) -> TransactionOut:
@@ -80,3 +131,83 @@ class TransactionService:
         if record is None:
             raise NotFoundError(f"Transaction {transaction_id} not found")
         return record
+
+
+def spent_by_category(totals: list[CategoryTotal]) -> dict[Category, int]:
+    return {t.category: t.total_paise for t in totals if t.kind is Kind.EXPENSE}
+
+
+def budget_out(budget: BudgetRecord, spent_paise: int) -> BudgetOut:
+    remaining = budget.limit_paise - spent_paise
+    return BudgetOut(
+        month=month_text(budget.month),
+        category=budget.category,
+        limit=Money.of(budget.limit_paise),
+        spent=Money.of(spent_paise),
+        remaining=Money.of(remaining),
+        percent_used=spent_paise * 100 // budget.limit_paise,  # integer maths, no float
+        exceeded=remaining < 0,
+    )
+
+
+class BudgetService:
+    def __init__(self, storage: Storage, today: Today = date.today) -> None:
+        self.storage = storage
+        self.today = today
+
+    def month_or_current(self, month: str | None) -> date:
+        return parse_month(month) if month is not None else month_of(self.today())
+
+    def put(self, month: str, category: Category, data: BudgetIn) -> tuple[BudgetOut, bool]:
+        """Create or replace. Returns (budget with spending so far, created?)."""
+        check_budget_category(category)
+        record = BudgetRecord(parse_month(month), category, to_paise(data.limit))
+        created = self.storage.budgets.put(record)
+        spent = spent_by_category(self.storage.transactions.totals(*month_bounds(record.month)))
+        return budget_out(record, spent.get(category, 0)), created
+
+    def for_month(self, month: str | None) -> list[BudgetOut]:
+        first_day = self.month_or_current(month)
+        return self.statuses(first_day, self.storage.transactions.totals(*month_bounds(first_day)))
+
+    def statuses(self, first_day: date, totals: list[CategoryTotal]) -> list[BudgetOut]:
+        spent = spent_by_category(totals)
+        return [
+            budget_out(b, spent.get(b.category, 0))
+            for b in self.storage.budgets.for_month(first_day)
+        ]
+
+    def delete(self, month: str, category: Category) -> None:
+        if not self.storage.budgets.delete(parse_month(month), category):
+            raise NotFoundError(f"No {category.value} budget for {month}")
+
+
+def by_category(totals: list[CategoryTotal], kind: Kind) -> list[CategoryTotalOut]:
+    rows = sorted(
+        (t for t in totals if t.kind is kind), key=lambda t: (-t.total_paise, t.category.value)
+    )
+    return [CategoryTotalOut(category=t.category, total=Money.of(t.total_paise), count=t.count)
+            for t in rows]  # fmt: skip
+
+
+class ReportService:
+    def __init__(self, storage: Storage, budgets: BudgetService) -> None:
+        self.storage = storage
+        self.budgets = budgets
+
+    def month_summary(self, month: str | None) -> MonthSummary:
+        """ONE totals query (GROUP BY kind, category) feeds every number on this page."""
+        first_day = self.budgets.month_or_current(month)
+        totals = self.storage.transactions.totals(*month_bounds(first_day))
+        income = sum(t.total_paise for t in totals if t.kind is Kind.INCOME)
+        expense = sum(t.total_paise for t in totals if t.kind is Kind.EXPENSE)
+        return MonthSummary(
+            month=month_text(first_day),
+            income=Money.of(income),
+            expense=Money.of(expense),
+            balance=Money.of(income - expense),
+            transaction_count=sum(t.count for t in totals),
+            income_by_category=by_category(totals, Kind.INCOME),
+            expense_by_category=by_category(totals, Kind.EXPENSE),
+            budgets=self.budgets.statuses(first_day, totals),
+        )

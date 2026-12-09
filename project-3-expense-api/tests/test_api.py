@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from expense_api.main import create_app
-from expense_api.repository import InMemoryTransactionRepository
+from expense_api.repository import memory_storage
 
 TEA = {"kind": "expense", "amount": "15.50", "category": "food",
        "occurred_on": "2026-12-01", "note": "tea"}  # fmt: skip
@@ -55,7 +55,9 @@ def test_get_one_and_404(client: TestClient) -> None:
     assert client.get(f"/transactions/{created['id']}").json() == created
     missing = client.get("/transactions/99")
     assert missing.status_code == 404
-    assert missing.json() == {"detail": "Transaction 99 not found"}
+    assert missing.headers["content-type"] == "application/problem+json"
+    assert missing.json() == {"type": "/problems/not-found", "title": "Not found",
+                              "status": 404, "detail": "Transaction 99 not found"}  # fmt: skip
 
 
 def test_list_is_newest_first_and_paged(client: TestClient) -> None:
@@ -124,18 +126,22 @@ def test_bad_input_is_422_naming_the_field(
 ) -> None:
     response = client.post("/transactions", json=TEA | change)
     assert response.status_code == 422
-    assert field in {str(part) for error in response.json()["detail"] for part in error["loc"]}
+    problem = response.json()
+    assert problem["type"] == "/problems/validation-error"
+    assert f"body.{field}" in {error["field"] for error in problem["errors"]}
 
 
 def test_missing_required_field(client: TestClient) -> None:
     body = {k: v for k, v in TEA.items() if k != "kind"}
     response = client.post("/transactions", json=body)
-    assert response.status_code == 422 and response.json()["detail"][0]["type"] == "missing"
+    assert response.status_code == 422
+    assert response.json()["errors"] == [{"field": "body.kind", "message": "Field required"}]
 
 
 def test_wrong_category_for_kind_is_422(client: TestClient) -> None:
     response = client.post("/transactions", json=SALARY | {"kind": "expense"})
     assert response.status_code == 422
+    assert response.json()["type"] == "/problems/rule-violation"
     assert "'salary' is not an expense category" in response.json()["detail"]
 
 
@@ -172,8 +178,8 @@ def test_amount_as_json_number_still_exact(client: TestClient) -> None:
 
 def test_apps_do_not_share_data() -> None:
     with (
-        TestClient(create_app(InMemoryTransactionRepository())) as first,
-        TestClient(create_app(InMemoryTransactionRepository())) as second,
+        TestClient(create_app(memory_storage())) as first,
+        TestClient(create_app(memory_storage())) as second,
     ):
         create(first, TEA)
         assert second.get("/transactions").json()["total"] == 0

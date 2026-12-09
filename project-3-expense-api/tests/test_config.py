@@ -33,4 +33,4 @@ def test_bad_port_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_memory_storage_needs_no_database() -> None:
     app = create_app(settings=Settings(_env_file=None, expense_api_storage="memory"))  # type: ignore[call-arg]
-    assert app.state.storage == "memory"
+    assert app.state.services.storage.name == "memory"

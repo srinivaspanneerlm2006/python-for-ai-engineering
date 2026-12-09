@@ -10,6 +10,8 @@ learning projects a small, clearly marked copy is simpler. (In a company the dom
 would live in one shared library.)
 """
 
+import re
+from datetime import date
 from decimal import Decimal
 from enum import StrEnum
 
@@ -96,6 +98,53 @@ def to_paise(amount: Decimal) -> int:
 
 
 def paise_to_text(paise: int) -> str:
-    """12550 -> '125.50' (no symbol: clients format money for their own locale)."""
-    rupees, rest = divmod(paise, PAISE_PER_RUPEE)
-    return f"{rupees}.{rest:02d}"
+    """12550 -> '125.50', -150 -> '-1.50' (a balance or budget can go negative).
+
+    No currency symbol: clients format money for their own locale.
+    """
+    sign = "-" if paise < 0 else ""
+    rupees, rest = divmod(abs(paise), PAISE_PER_RUPEE)
+    return f"{sign}{rupees}.{rest:02d}"
+
+
+# ---------------- months: "2026-12" in the API, the 1st of the month inside ----------------
+
+MONTH_PATTERN = r"^\d{4}-(0[1-9]|1[0-2])$"
+
+
+def parse_month(text: str) -> date:
+    """'2026-12' -> date(2026, 12, 1). The first day stands for the whole month."""
+    if not re.fullmatch(MONTH_PATTERN, text):
+        raise DomainError(f"'{text}' is not a month; use YYYY-MM, e.g. 2026-12")
+    year, month = text.split("-")
+    return date(int(year), int(month), 1)
+
+
+def month_text(first_day: date) -> str:
+    """date(2026, 12, 1) -> '2026-12'."""
+    return f"{first_day.year:04d}-{first_day.month:02d}"
+
+
+def month_of(day: date) -> date:
+    """Any day -> the first day of its month."""
+    return day.replace(day=1)
+
+
+def month_bounds(first_day: date) -> tuple[date, date]:
+    """(first day, first day of the NEXT month). Ranges are start <= day < end.
+
+    Half-open ranges never need "how many days in February?": the end is simply
+    the start of the next month.
+    """
+    if first_day.month == 12:
+        return first_day, date(first_day.year + 1, 1, 1)
+    return first_day, date(first_day.year, first_day.month + 1, 1)
+
+
+def check_budget_category(category: Category) -> None:
+    """Budgets limit SPENDING, so income categories (salary...) cannot have one."""
+    if category.applies_to == "income":
+        raise DomainError(
+            f"'{category.value}' is an income category; budgets are spending limits "
+            "for expense categories"
+        )

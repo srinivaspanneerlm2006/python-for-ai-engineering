@@ -85,6 +85,28 @@ class TransactionRow(Base):
     )
 
 
+class BudgetRow(Base):
+    """One spending limit per (month, category). The pair IS the primary key:
+    a second budget for food in 2026-12 replaces the first instead of adding a row."""
+
+    __tablename__ = "budgets"
+
+    month: Mapped[date] = mapped_column(Date, primary_key=True)  # 1st of the month
+    category: Mapped[str] = mapped_column(String(32), primary_key=True)
+    limit_paise: Mapped[int] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = (
+        CheckConstraint(f"limit_paise > 0 AND limit_paise <= {MAX_PAISE}", name="limit"),
+        CheckConstraint("EXTRACT(DAY FROM month) = 1", name="month_is_first_day"),
+        # budgets limit spending: expense categories and 'other', never income ones
+        CheckConstraint(f"category = 'other' OR category IN ({EXPENSE})", name="expense_category"),
+    )
+
+
 def make_engine(url: URL | str) -> Engine:
     """One Engine per app: it keeps a POOL of open connections and reuses them.
 

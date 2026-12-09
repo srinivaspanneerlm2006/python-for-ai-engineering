@@ -1,7 +1,7 @@
 """Shared fixtures: every API test runs TWICE, once per storage.
 
-    repo["memory"]    InMemoryTransactionRepository (always runs)
-    repo["postgres"]  SqlTransactionRepository on the Docker PostgreSQL, using a separate
+    storage["memory"]    in-memory repositories (always runs)
+    storage["postgres"]  SQL repositories on the Docker PostgreSQL, using a separate
                       database `<POSTGRES_DB>_test`, so your real data is never touched.
                       Skipped when Docker is down or .env has no password.
 
@@ -22,8 +22,8 @@ from sqlalchemy.orm import Session, sessionmaker
 from expense_api.config import Settings
 from expense_api.db import make_engine
 from expense_api.main import create_app
-from expense_api.repository import InMemoryTransactionRepository, TransactionRepository
-from expense_api.sql_repository import SqlTransactionRepository
+from expense_api.repository import Storage, memory_storage
+from expense_api.sql_repository import postgres_storage
 
 
 def scratch_database(settings: Settings) -> str:
@@ -66,19 +66,19 @@ def pg_engine() -> Iterator[Engine]:
 def pg_sessions(pg_engine: Engine) -> sessionmaker[Session]:
     """Empty table before each test; RESTART IDENTITY makes ids start at 1 again."""
     with pg_engine.begin() as conn:
-        conn.execute(text("TRUNCATE transactions RESTART IDENTITY"))
+        conn.execute(text("TRUNCATE transactions, budgets RESTART IDENTITY"))
     return sessionmaker(pg_engine, expire_on_commit=False)
 
 
 @pytest.fixture(params=["memory", pytest.param("postgres", marks=pytest.mark.postgres)])
-def repo(request: pytest.FixtureRequest) -> TransactionRepository:
+def storage(request: pytest.FixtureRequest) -> Storage:
     if request.param == "memory":
-        return InMemoryTransactionRepository()
+        return memory_storage()
     sessions: sessionmaker[Session] = request.getfixturevalue("pg_sessions")
-    return SqlTransactionRepository(sessions)
+    return postgres_storage(sessions)
 
 
 @pytest.fixture
-def client(repo: TransactionRepository) -> Iterator[TestClient]:
-    with TestClient(create_app(repository=repo)) as test_client:
+def client(storage: Storage) -> Iterator[TestClient]:
+    with TestClient(create_app(storage)) as test_client:
         yield test_client
