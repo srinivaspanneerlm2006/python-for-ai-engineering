@@ -1,4 +1,4 @@
-"""Storage. M1 keeps data in memory; M2 adds PostgreSQL with the SAME interface.
+"""Storage interface + the in-memory version (PostgreSQL lives in sql_repository.py).
 
 TransactionRepository is a Protocol: a list of methods any storage must have.
 The service only talks to this interface, so swapping InMemory -> PostgreSQL in M2
@@ -42,8 +42,14 @@ class TransactionRepository(Protocol):
     def add(self, new: NewTransaction) -> TransactionRecord: ...
     def get(self, transaction_id: int) -> TransactionRecord | None: ...
     def list(self, *, limit: int, offset: int) -> tuple[list[TransactionRecord], int]: ...
-    def save(self, record: TransactionRecord) -> TransactionRecord: ...
+    def save(self, record: TransactionRecord) -> TransactionRecord | None:
+        """Overwrite an existing row. None if it no longer exists (deleted meanwhile)."""
+        ...
+
     def delete(self, transaction_id: int) -> bool: ...
+    def ping(self) -> bool:
+        """Is the storage reachable? Used by /health."""
+        ...
 
 
 class InMemoryTransactionRepository:
@@ -75,11 +81,16 @@ class InMemoryTransactionRepository:
             rows = sorted(self._rows.values(), key=lambda r: (r.occurred_on, r.id), reverse=True)
         return rows[offset : offset + limit], len(rows)
 
-    def save(self, record: TransactionRecord) -> TransactionRecord:
+    def save(self, record: TransactionRecord) -> TransactionRecord | None:
         with self._lock:
+            if record.id not in self._rows:
+                return None
             self._rows[record.id] = replace(record)
             return record
 
     def delete(self, transaction_id: int) -> bool:
         with self._lock:
             return self._rows.pop(transaction_id, None) is not None
+
+    def ping(self) -> bool:
+        return True

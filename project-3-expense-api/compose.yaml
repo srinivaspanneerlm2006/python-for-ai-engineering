@@ -1,0 +1,26 @@
+# PostgreSQL for local development:  docker compose up -d
+# Values come from .env (git-ignored). Copy .env.example to .env first.
+services:
+  db:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+    ports:
+      # 127.0.0.1: only this computer can reach the database, not the whole Wi-Fi.
+      # 5434 outside (5432/5433 are often taken by other PostgreSQL servers), 5432 inside.
+      - "127.0.0.1:${POSTGRES_PORT:-5434}:5432"
+    volumes:
+      # Named volume: the data survives `docker compose down` and container rebuilds.
+      # (PostgreSQL 18 images keep their data under /var/lib/postgresql.)
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+volumes:
+  pgdata:

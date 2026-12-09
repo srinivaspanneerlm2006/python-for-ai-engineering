@@ -2,7 +2,7 @@
 read the request, call the service, choose the status code.
 
     Method  URL                       Meaning                 Success
-    GET     /health                   is the server alive?    200
+    GET     /health                   server + database alive? 200 (503 if the database is down)
     GET     /categories               allowed categories      200
     POST    /transactions             create                  201 Created (+ Location header)
     GET     /transactions             list (one page)         200
@@ -42,9 +42,14 @@ Service = Annotated[TransactionService, Depends(get_service)]
 TransactionId = Annotated[int, Path(ge=1, le=2**31 - 1, description="Transaction id")]
 
 
-@router.get("/health", tags=["system"])
-def health() -> Health:
-    return Health()
+@router.get("/health", tags=["system"], responses={503: {"model": Health}})
+def health(request: Request, service: Service, response: Response) -> Health:
+    """Is the API up, and can it reach its storage? Monitoring tools call this."""
+    storage = request.app.state.storage
+    if not service.repository.ping():
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        return Health(status="error", storage=storage, database="unreachable")
+    return Health(status="ok", storage=storage, database="ok")
 
 
 @router.get("/categories", tags=["categories"])

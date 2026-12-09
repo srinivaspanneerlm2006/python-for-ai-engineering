@@ -1,21 +1,29 @@
 # Expense API
 
 Project 3 of my [*Python for AI Engineering*](../README.md) roadmap: the Project 1
-Expense Tracker domain as a REST API, built with FastAPI. Later milestones add
-PostgreSQL (in Docker), authentication and deployment.
+Expense Tracker domain as a REST API, built with FastAPI and PostgreSQL (in Docker).
+Later milestones add summaries, authentication and deployment.
 
 ## Status
 - **M1 FastAPI basics ✅**: CRUD for transactions, Pydantic request/response schemas,
-  status codes (201 + Location, 204, 404, 422), OpenAPI docs, in-memory storage
-- M2–M6: PostgreSQL + migrations, filtering and summaries, auth, quality, shipping
+  status codes (201 + Location, 204, 404, 422), OpenAPI docs
+- **M2 PostgreSQL ✅**: PostgreSQL 18 in Docker Compose, SQLAlchemy 2.0, Alembic migrations,
+  settings from `.env`, CHECK constraints in the database, `/health` checks the database
+- M3–M6: filtering and summaries, auth, quality, shipping
 
 ## Run
+Needs [uv](https://docs.astral.sh/uv/) and Docker.
 ```
 uv sync
+cp .env.example .env          # then set your own POSTGRES_PASSWORD in .env
+docker compose up -d          # PostgreSQL on 127.0.0.1:5434, data in a Docker volume
+uv run alembic upgrade head   # create / update the tables
 uv run fastapi dev            # http://127.0.0.1:8000  (auto-reload while coding)
 ```
 Open **http://127.0.0.1:8000/docs**: interactive documentation where every endpoint can be
-tried from the browser. Data is in memory in M1, so it is gone when the server stops.
+tried from the browser. Data now survives server restarts.
+
+No Docker? `EXPENSE_API_STORAGE=memory uv run fastapi dev` runs with in-memory storage.
 
 ```
 curl -X POST http://127.0.0.1:8000/transactions -H 'Content-Type: application/json' \
@@ -23,10 +31,19 @@ curl -X POST http://127.0.0.1:8000/transactions -H 'Content-Type: application/js
 curl http://127.0.0.1:8000/transactions
 ```
 
-## Endpoints (M1)
+Database commands:
+```
+docker compose ps                                      # is it running and healthy?
+docker compose exec db psql -U expense -d expense      # SQL prompt (\d transactions, \q)
+docker compose stop                                    # stop; data kept
+docker compose down -v                                 # remove container AND data (careful)
+uv run alembic current / history                       # which migration is applied
+```
+
+## Endpoints
 | Method | URL | Success |
 |---|---|---|
-| GET | `/health` | 200 |
+| GET | `/health` | 200 (503 if the database is unreachable) |
 | GET | `/categories?kind=income` | 200 |
 | POST | `/transactions` | 201 + `Location` |
 | GET | `/transactions?limit=20&offset=0` | 200 (newest first, with `total`) |
@@ -36,17 +53,23 @@ curl http://127.0.0.1:8000/transactions
 
 ## Design
 ```
-routes.py      HTTP only: URL + method -> call the service -> status code
+routes.py          HTTP only: URL + method -> call the service -> status code
    ↓
-service.py     business rules (category must match kind, PATCH checks the merged result)
+service.py         business rules (category must match kind, PATCH checks the merged result)
    ↓
-repository.py  storage behind a Protocol: in-memory now, PostgreSQL in M2
-schemas.py     Pydantic: TransactionCreate / Update / Out   domain.py  kinds, categories, paise
-main.py        create_app(): routes + error handlers (DomainError -> 422, NotFoundError -> 404)
+repository.py      storage interface (Protocol) + in-memory version
+sql_repository.py  PostgreSQL version: same methods, SQLAlchemy sessions
+db.py              tables as classes + CHECK constraints      migrations/  Alembic versions
+config.py          Settings from environment / .env (password is a SecretStr)
+schemas.py         Pydantic: TransactionCreate / Update / Out   domain.py  kinds, categories, paise
+main.py            create_app(): picks the storage, error handlers   app.py  the server's app
 ```
+Secrets: `.env` is git-ignored; only `.env.example` (no real password) is in the repository.
 
 ## Quality checks
 ```
-uv run pytest      # 30 tests through HTTP with TestClient
+uv run pytest                    # 74 tests; API tests run on memory AND PostgreSQL
+uv run pytest -m "not postgres"  # without Docker
 uv run ruff check . && uv run mypy
 ```
+PostgreSQL tests use a separate `expense_test` database and are skipped if Docker is down.

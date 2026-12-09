@@ -14,13 +14,15 @@ You are my Python engineering mentor and implementation assistant.
 - Domain = Project 1's: kinds income/expense, separate income/expense categories, money as integer paise (never float), note <= 200 chars.
 - API money: accept amount as a decimal string ("125.50"); return both "amount" (string) and "amount_paise" (int).
 - Layers: api routers (HTTP only) -> service (rules) -> repository (storage). Routers never touch storage directly.
-- PostgreSQL runs in Docker (`docker compose up -d`), from M2. The user chose Docker, not a system install.
+- PostgreSQL 18 runs in Docker (`docker compose up -d`) on 127.0.0.1:5434 (5433 is taken by another project on this laptop). The user chose Docker, not a system install.
+- Schema changes only through Alembic migrations (`uv run alembic revision --autogenerate -m ...`), never by hand.
+- Secrets live in `.env` (git-ignored); `.env.example` documents the variables.
 - Never hardcode secrets; config from environment (from M4/M5).
-- Commands: `uv run pytest`, `uv run ruff check .`, `uv run ruff format .`, `uv run mypy`, `uv run fastapi dev`
+- Commands: `uv run alembic upgrade head`, `uv run pytest` (postgres-marked tests need Docker), `uv run ruff check .`, `uv run ruff format .`, `uv run mypy`, `uv run fastapi dev`
 
 ## Milestones
 - [x] M1 FastAPI basics: routing, Pydantic request/response schemas, CRUD (in-memory repository), status codes, OpenAPI docs, TestClient tests
-- [ ] M2 PostgreSQL: Docker Compose, SQLAlchemy 2.0, Alembic migrations, repository swap
+- [x] M2 PostgreSQL: Docker Compose, SQLAlchemy 2.0, Alembic migrations, repository swap
 - [ ] M3 API design: filtering, pagination, sorting, monthly summary + budgets, consistent error format
 - [ ] M4 Auth: users, password hashing, JWT (OAuth2 password flow), each user sees only their own data
 - [ ] M5 Quality: settings from env, logging, tests against real Postgres, CORS

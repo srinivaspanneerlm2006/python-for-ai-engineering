@@ -1,26 +1,23 @@
-"""M1: the whole API through HTTP, with FastAPI's TestClient (no real server, no network).
+"""The whole API through HTTP, with FastAPI's TestClient (no real server).
+
+The `client` fixture (conftest.py) runs every test here on BOTH storages:
+in-memory and PostgreSQL.
 
 TestClient sends real HTTP requests straight into the app in memory, so these tests
 check exactly what a browser or mobile app would see: status codes, headers, JSON.
 """
 
-from collections.abc import Iterator
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
 from expense_api.main import create_app
+from expense_api.repository import InMemoryTransactionRepository
 
 TEA = {"kind": "expense", "amount": "15.50", "category": "food",
        "occurred_on": "2026-12-01", "note": "tea"}  # fmt: skip
 SALARY = {"kind": "income", "amount": "45000", "category": "salary", "occurred_on": "2026-12-05"}
-
-
-@pytest.fixture
-def client() -> Iterator[TestClient]:
-    with TestClient(create_app()) as test_client:  # a fresh, empty app for every test
-        yield test_client
 
 
 def create(client: TestClient, body: dict[str, Any]) -> dict[str, Any]:
@@ -34,7 +31,10 @@ def create(client: TestClient, body: dict[str, Any]) -> dict[str, Any]:
 
 
 def test_health_and_docs(client: TestClient) -> None:
-    assert client.get("/health").json() == {"status": "ok"}
+    health = client.get("/health")
+    assert health.status_code == 200
+    assert health.json()["status"] == "ok"
+    assert health.json()["database"] == "ok"
     schema = client.get("/openapi.json").json()
     assert "/transactions/{transaction_id}" in schema["paths"]
     assert client.get("/docs").status_code == 200
@@ -171,6 +171,9 @@ def test_amount_as_json_number_still_exact(client: TestClient) -> None:
 
 
 def test_apps_do_not_share_data() -> None:
-    with TestClient(create_app()) as first, TestClient(create_app()) as second:
+    with (
+        TestClient(create_app(InMemoryTransactionRepository())) as first,
+        TestClient(create_app(InMemoryTransactionRepository())) as second,
+    ):
         create(first, TEA)
         assert second.get("/transactions").json()["total"] == 0

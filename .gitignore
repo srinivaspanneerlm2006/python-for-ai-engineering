@@ -23,3 +23,8 @@ out/
 .vscode/
 .idea/
 .DS_Store
+
+# Secrets: local settings with passwords never go to GitHub (.env.example does)
+.env
+.env.*
+!.env.example

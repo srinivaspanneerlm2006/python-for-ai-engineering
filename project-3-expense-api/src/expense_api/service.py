@@ -66,7 +66,10 @@ class TransactionService:
             sent["amount_paise"] = to_paise(sent.pop("amount"))
         updated = replace(current, **sent)
         check_category(updated.kind, updated.category)
-        return to_out(self.repository.save(updated))
+        saved = self.repository.save(updated)
+        if saved is None:  # deleted by another request between our read and our write
+            raise NotFoundError(f"Transaction {transaction_id} not found")
+        return to_out(saved)
 
     def delete(self, transaction_id: int) -> None:
         if not self.repository.delete(transaction_id):

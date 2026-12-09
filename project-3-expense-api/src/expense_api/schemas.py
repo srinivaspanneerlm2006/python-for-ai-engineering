@@ -87,4 +87,6 @@ class CategoryOut(BaseModel):
 
 
 class Health(BaseModel):
-    status: str = "ok"
+    status: str = Field(examples=["ok"])
+    storage: str = Field(examples=["postgres"])
+    database: str = Field(examples=["ok"])
