@@ -18,13 +18,15 @@ You are my Python engineering mentor and implementation assistant.
 - PostgreSQL 18 runs in Docker (`docker compose up -d`) on 127.0.0.1:5434 (5433 is taken by another project on this laptop). The user chose Docker, not a system install.
 - Schema changes only through Alembic migrations (`uv run alembic revision --autogenerate -m ...`), never by hand.
 - Secrets live in `.env` (git-ignored); `.env.example` documents the variables.
-- Never hardcode secrets; config from environment (from M4/M5).
+- Never hardcode secrets; config from environment. `JWT_SECRET` (>= 32 chars) is required with PostgreSQL.
+- Every repository method for user data takes `user_id`; another user's row is a 404 (never 403). Tests: `client` (Sri), `other` (Amma), `anon` in tests/conftest.py.
+- Review every Alembic autogenerate by hand: it misses primary-key changes and data problems.
 - Commands: `uv run alembic upgrade head`, `uv run pytest` (postgres-marked tests need Docker), `uv run ruff check .`, `uv run ruff format .`, `uv run mypy`, `uv run fastapi dev`
 
 ## Milestones
 - [x] M1 FastAPI basics: routing, Pydantic request/response schemas, CRUD (in-memory repository), status codes, OpenAPI docs, TestClient tests
 - [x] M2 PostgreSQL: Docker Compose, SQLAlchemy 2.0, Alembic migrations, repository swap
 - [x] M3 API design: filtering, pagination, sorting, monthly summary + budgets, consistent error format
-- [ ] M4 Auth: users, password hashing, JWT (OAuth2 password flow), each user sees only their own data
+- [x] M4 Auth: users, password hashing, JWT (OAuth2 password flow), each user sees only their own data
 - [ ] M5 Quality: settings from env, logging, tests against real Postgres, CORS
 - [ ] M6 Ship: Dockerfile, compose (api + db), README, final review

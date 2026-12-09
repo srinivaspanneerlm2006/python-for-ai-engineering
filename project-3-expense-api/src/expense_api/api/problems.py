@@ -25,7 +25,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
-from expense_api.errors import DomainError, NotFoundError
+from expense_api.errors import AuthError, ConflictError, DomainError, NotFoundError
 from expense_api.schemas import FieldError, Problem
 
 logger = logging.getLogger(__name__)
@@ -36,6 +36,12 @@ PROBLEM_RESPONSES: dict[int | str, dict[str, Any]] = {
     422: {"model": Problem, "description": "Invalid input or a broken business rule"},
 }
 NOT_FOUND: dict[int | str, dict[str, Any]] = {404: {"model": Problem, "description": "Not found"}}
+UNAUTHORIZED: dict[int | str, dict[str, Any]] = {
+    401: {"model": Problem, "description": "Not logged in, or the token is invalid / expired"}
+}
+CONFLICT: dict[int | str, dict[str, Any]] = {
+    409: {"model": Problem, "description": "Already exists"}
+}
 
 
 def problem_response(
@@ -85,6 +91,18 @@ def install_problem_handlers(app: FastAPI) -> None:
     @app.exception_handler(NotFoundError)
     def not_found(request: Request, error: NotFoundError) -> JSONResponse:
         return problem_response(404, "/problems/not-found", "Not found", str(error))
+
+    @app.exception_handler(AuthError)
+    def unauthorized(request: Request, error: AuthError) -> JSONResponse:
+        # WWW-Authenticate tells the client HOW to log in (required with 401 by HTTP).
+        return problem_response(
+            401, "/problems/unauthorized", "Authentication required", str(error),
+            headers={"WWW-Authenticate": "Bearer"},
+        )  # fmt: skip
+
+    @app.exception_handler(ConflictError)
+    def conflict(request: Request, error: ConflictError) -> JSONResponse:
+        return problem_response(409, "/problems/conflict", "Conflict", str(error))
 
     @app.exception_handler(HTTPException)
     def http_error(request: Request, error: HTTPException) -> JSONResponse:

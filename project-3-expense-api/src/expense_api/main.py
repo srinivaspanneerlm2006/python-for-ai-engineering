@@ -8,19 +8,26 @@ create_app() has no side effects at import time; app.py calls it for the real se
 Tests call create_app(storage=...) to get a fresh app with the storage they want.
 """
 
+import logging
+import secrets
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from pwdlib import PasswordHash
 from sqlalchemy.orm import sessionmaker
 
-from expense_api.api import budgets, reports, system, transactions
+from expense_api.api import auth, budgets, reports, system, transactions
 from expense_api.api.deps import Services
 from expense_api.api.problems import install_problem_handlers
 from expense_api.config import Settings
 from expense_api.db import make_engine
 from expense_api.repository import Storage, memory_storage
+from expense_api.security import TokenService, default_password_hasher
+from expense_api.service import AuthService
 from expense_api.sql_repository import postgres_storage
+
+logger = logging.getLogger(__name__)
 
 DESCRIPTION = """
 Track income and expenses over HTTP. Same rules as the Project 1 Expense Tracker:
@@ -29,6 +36,10 @@ separate income and expense categories, and money as exact decimals
 
 Every error uses one shape, `application/problem+json` (RFC 9457):
 `type`, `title`, `status`, `detail`, and `errors` for invalid fields.
+
+**Login:** register at `POST /auth/register`, then press **Authorize** (top right) and log
+in with your email as the username. Every transaction, budget and summary belongs to the
+logged-in user; nobody else can see or change it.
 """
 
 
@@ -41,19 +52,43 @@ def build_storage(settings: Settings) -> tuple[Storage, Callable[[], None]]:
     return postgres_storage(sessionmaker(engine, expire_on_commit=False)), engine.dispose
 
 
-def create_app(storage: Storage | None = None, settings: Settings | None = None) -> FastAPI:
+def jwt_secret(settings: Settings, storage: Storage) -> str:
+    """The token signing secret. Required with PostgreSQL: a random one per start would log
+    everyone out on every restart, and with several server processes each would reject the
+    others' tokens. With memory storage all data vanishes on restart anyway, so a random
+    secret is harmless and lets `EXPENSE_API_STORAGE=memory` run with no setup."""
+    if settings.jwt_secret is not None:
+        return settings.jwt_secret.get_secret_value()
+    if storage.name == "memory":
+        logger.warning("JWT_SECRET is not set: using a random one (logins end on restart)")
+        return secrets.token_urlsafe(48)
+    raise RuntimeError(
+        "JWT_SECRET is not set. Add it to .env (see .env.example), or use "
+        "EXPENSE_API_STORAGE=memory."
+    )
+
+
+def create_app(
+    storage: Storage | None = None,
+    settings: Settings | None = None,
+    password_hasher: PasswordHash | None = None,
+) -> FastAPI:
+    """password_hasher: tests pass a light Argon2 so 200 sign-ups take seconds, not minutes."""
+    settings = settings or Settings()
     cleanup: Callable[[], None] = lambda: None  # noqa: E731
     if storage is None:
-        storage, cleanup = build_storage(settings or Settings())
+        storage, cleanup = build_storage(settings)
+    tokens = TokenService(jwt_secret(settings, storage), settings.access_token_minutes)
+    auth_service = AuthService(storage, password_hasher or default_password_hasher(), tokens)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield  # the server runs here
         cleanup()  # on shutdown: close pooled database connections
 
-    app = FastAPI(title="Expense API", version="0.3.0", description=DESCRIPTION, lifespan=lifespan)
-    app.state.services = Services.build(storage)
-    for module in (system, transactions, budgets, reports):
+    app = FastAPI(title="Expense API", version="0.4.0", description=DESCRIPTION, lifespan=lifespan)
+    app.state.services = Services.build(storage, auth_service)
+    for module in (system, auth, transactions, budgets, reports):
         app.include_router(module.router)
     install_problem_handlers(app)
     return app

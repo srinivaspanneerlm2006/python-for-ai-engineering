@@ -10,10 +10,8 @@ check exactly what a browser or mobile app would see: status codes, headers, JSO
 from typing import Any
 
 import pytest
+from conftest import new_app, sign_up_and_log_in
 from fastapi.testclient import TestClient
-
-from expense_api.main import create_app
-from expense_api.repository import memory_storage
 
 TEA = {"kind": "expense", "amount": "15.50", "category": "food",
        "occurred_on": "2026-12-01", "note": "tea"}  # fmt: skip
@@ -177,9 +175,8 @@ def test_amount_as_json_number_still_exact(client: TestClient) -> None:
 
 
 def test_apps_do_not_share_data() -> None:
-    with (
-        TestClient(create_app(memory_storage())) as first,
-        TestClient(create_app(memory_storage())) as second,
-    ):
+    with TestClient(new_app()) as first, TestClient(new_app()) as second:
+        sign_up_and_log_in(first, "a@example.com")
+        sign_up_and_log_in(second, "a@example.com")  # same email, separate app: no clash
         create(first, TEA)
         assert second.get("/transactions").json()["total"] == 0

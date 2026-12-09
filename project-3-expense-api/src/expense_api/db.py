@@ -21,10 +21,12 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
+    ForeignKey,
     Identity,
     Index,
     MetaData,
     String,
+    Text,
     create_engine,
     func,
 )
@@ -56,10 +58,29 @@ INCOME = _sql_list(sorted(c.value for c in INCOME_ONLY))
 EXPENSE = _sql_list([c.value for c in Category if c not in INCOME_ONLY and c is not Category.OTHER])
 
 
+class UserRow(Base):
+    """A person who can log in. We store a HASH of the password, never the password."""
+
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    email: Mapped[str] = mapped_column(String(254), unique=True)  # stored lower-case
+    password_hash: Mapped[str] = mapped_column(Text)  # "$argon2id$v=19$m=65536,t=3,p=4$..."
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (CheckConstraint("email = lower(email)", name="email_lower_case"),)
+
+
+# ON DELETE CASCADE (below): deleting a user deletes their transactions and budgets too,
+# so no row is ever left without an owner.
+
+
 class TransactionRow(Base):
     __tablename__ = "transactions"
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    # whose transaction this is
+    user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"))
     kind: Mapped[str] = mapped_column(String(16))
     category: Mapped[str] = mapped_column(String(32))
     amount_paise: Mapped[int] = mapped_column(BigInteger)
@@ -80,17 +101,21 @@ class TransactionRow(Base):
             f" OR (kind = 'expense' AND category IN ({EXPENSE}))",
             name="category_matches_kind",
         ),
-        # The list query sorts by date then id, newest first: this index makes it fast.
-        Index("ix_transactions_occurred_on_id", "occurred_on", "id"),
+        # Every query starts with WHERE user_id = ..., then sorts by date and id:
+        # one index in exactly that order serves the list, the filters and the summary.
+        Index("ix_transactions_user_id_occurred_on_id", "user_id", "occurred_on", "id"),
     )
 
 
 class BudgetRow(Base):
-    """One spending limit per (month, category). The pair IS the primary key:
-    a second budget for food in 2026-12 replaces the first instead of adding a row."""
+    """One spending limit per (user, month, category). The trio IS the primary key:
+    a second food budget for 2026-12 replaces the first instead of adding a row."""
 
     __tablename__ = "budgets"
 
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
     month: Mapped[date] = mapped_column(Date, primary_key=True)  # 1st of the month
     category: Mapped[str] = mapped_column(String(32), primary_key=True)
     limit_paise: Mapped[int] = mapped_column(BigInteger)

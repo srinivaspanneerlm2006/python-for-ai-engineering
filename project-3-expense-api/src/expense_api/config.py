@@ -9,11 +9,12 @@ and validates the types, exactly like a Pydantic model.
     POSTGRES_USER=expense     ->    postgres_user = "expense"
     POSTGRES_PORT=5434        ->    postgres_port = 5434 (int, checked)
     POSTGRES_PASSWORD=...     ->    postgres_password = SecretStr('**********')
+    JWT_SECRET=...            ->    jwt_secret = SecretStr('**********')   (M4: signs login tokens)
 """
 
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
@@ -30,6 +31,12 @@ class Settings(BaseSettings):
     postgres_db: str = "expense"
     postgres_host: str = "127.0.0.1"
     postgres_port: int = 5434
+
+    # M4 login tokens. The secret SIGNS every token: whoever knows it can make a token for
+    # any user. Long and random (python -c "import secrets; print(secrets.token_urlsafe(48))"),
+    # only in .env / the environment, never in code. min_length: "secret" is not a secret.
+    jwt_secret: SecretStr | None = Field(None, min_length=32)
+    access_token_minutes: int = Field(30, ge=1, le=24 * 60)
 
     def database_url(self, database: str | None = None) -> URL:
         """postgresql+psycopg://expense:***@127.0.0.1:5434/expense

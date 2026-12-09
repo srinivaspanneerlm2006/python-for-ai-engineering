@@ -20,7 +20,15 @@ from datetime import date
 from decimal import Decimal
 from typing import Annotated, Self
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    SecretStr,
+    model_validator,
+)
 
 from expense_api.domain import MAX_NOTE_LENGTH, MONTH_PATTERN, Category, Kind, paise_to_text
 from expense_api.repository import TransactionSort
@@ -130,6 +138,43 @@ class CategoryOut(BaseModel):
     value: Category
     label: str
     applies_to: str = Field(examples=["expense"])
+
+
+MIN_PASSWORD, MAX_PASSWORD = 8, 128
+
+
+def _check_password(password: SecretStr) -> SecretStr:
+    # Max length too: hashing a 10 MB "password" would tie up the server (a cheap DoS).
+    length = len(password.get_secret_value())
+    if length < MIN_PASSWORD:
+        raise ValueError(f"must be at least {MIN_PASSWORD} characters")
+    if length > MAX_PASSWORD:
+        raise ValueError(f"must be at most {MAX_PASSWORD} characters")
+    return password
+
+
+# SecretStr: if this object is ever printed or logged, it shows '**********'.
+Password = Annotated[SecretStr, AfterValidator(_check_password)]
+
+
+class UserCreate(StrictModel):
+    email: EmailStr = Field(examples=["sri@example.com"])
+    password: Password = Field(examples=["a long passphrase"])
+
+
+class UserOut(BaseModel):
+    """Never includes the password hash: response models decide what leaves the server."""
+
+    id: int
+    email: str
+
+
+class Token(BaseModel):
+    """The OAuth2 "password flow" answer. Send it back as `Authorization: Bearer <token>`."""
+
+    access_token: str
+    token_type: str = "bearer"
+    expires_in: int = Field(examples=[1800], description="Seconds until the token expires")
 
 
 class Money(BaseModel):

@@ -2,7 +2,8 @@
 
 Project 3 of my [*Python for AI Engineering*](../README.md) roadmap: the Project 1
 Expense Tracker domain as a REST API, built with FastAPI and PostgreSQL (in Docker).
-Later milestones add summaries, authentication and deployment.
+Each user logs in and sees only their own data. Later milestones add quality work
+and deployment.
 
 ## Status
 - **M1 FastAPI basics ✅**: CRUD for transactions, Pydantic request/response schemas,
@@ -11,26 +12,34 @@ Later milestones add summaries, authentication and deployment.
   settings from `.env`, CHECK constraints in the database, `/health` checks the database
 - **M3 API design ✅**: filters, sorting and paging for transactions, budgets per category
   and month, a monthly summary, and one error format for everything (RFC 9457 problem+json)
-- M4–M6: auth, quality, shipping
+- **M4 Auth ✅**: users, Argon2id password hashing, JWT login tokens (OAuth2 password
+  flow), every transaction and budget belongs to one user, others get 404
+- M5–M6: quality, shipping
 
 ## Run
 Needs [uv](https://docs.astral.sh/uv/) and Docker.
 ```
 uv sync
-cp .env.example .env          # then set your own POSTGRES_PASSWORD in .env
+cp .env.example .env          # then set your own POSTGRES_PASSWORD and JWT_SECRET in .env
 docker compose up -d          # PostgreSQL on 127.0.0.1:5434, data in a Docker volume
 uv run alembic upgrade head   # create / update the tables
 uv run fastapi dev            # http://127.0.0.1:8000  (auto-reload while coding)
 ```
 Open **http://127.0.0.1:8000/docs**: interactive documentation where every endpoint can be
-tried from the browser. Data now survives server restarts.
+tried from the browser. First `POST /auth/register`, then press **Authorize** and log in
+with your email as the username. Data survives server restarts.
 
 No Docker? `EXPENSE_API_STORAGE=memory uv run fastapi dev` runs with in-memory storage.
 
 ```
-curl -X POST http://127.0.0.1:8000/transactions -H 'Content-Type: application/json' \
+curl -X POST http://127.0.0.1:8000/auth/register -H 'Content-Type: application/json' \
+     -d '{"email": "me@example.com", "password": "a long passphrase"}'
+TOKEN=$(curl -s -X POST http://127.0.0.1:8000/auth/token \
+     -d 'username=me@example.com&password=a long passphrase' | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
+curl -X POST http://127.0.0.1:8000/transactions -H "Authorization: Bearer $TOKEN" \
+     -H 'Content-Type: application/json' \
      -d '{"kind": "expense", "amount": "15.50", "category": "food", "note": "tea"}'
-curl http://127.0.0.1:8000/transactions
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/transactions
 ```
 
 Database commands:
@@ -45,8 +54,11 @@ uv run alembic current / history                       # which migration is appl
 ## Endpoints
 | Method | URL | Success |
 |---|---|---|
-| GET | `/health` | 200 (503 if the database is unreachable) |
-| GET | `/categories?kind=income` | 200 |
+| GET | `/health` | 200 (503 if the database is unreachable) — public |
+| GET | `/categories?kind=income` | 200 — public |
+| POST | `/auth/register` `{"email", "password"}` | 201 / 409 email taken |
+| POST | `/auth/token` (form: `username`=email, `password`) | 200 `{"access_token", ...}` / 401 |
+| GET | `/auth/me` | 200 / 401 |
 | POST | `/transactions` | 201 + `Location` |
 | GET | `/transactions?…filters` | 200, one page with `total` |
 | GET | `/transactions/{id}` | 200 / 404 |
@@ -56,6 +68,10 @@ uv run alembic current / history                       # which migration is appl
 | PUT | `/budgets/{month}/{category}` `{"limit": "3000"}` | 201 created / 200 replaced |
 | DELETE | `/budgets/{month}/{category}` | 204 / 404 |
 | GET | `/summary?month=2026-12` | 200: income, expense, balance, per category, budgets |
+
+Everything below `/auth` needs `Authorization: Bearer <token>` (401 without) and only
+ever touches the logged-in user's rows: another user's transaction is a 404, exactly like
+one that does not exist. Tokens last 30 minutes (`ACCESS_TOKEN_MINUTES`).
 
 Transaction filters (all optional, combined with AND):
 `kind`, `category`, `month=2026-12` *or* `start` / `end` (inclusive dates), `q` (text in the
@@ -76,14 +92,16 @@ Every error has one shape, `Content-Type: application/problem+json`:
  "errors": [{"field": "query.month", "message": "must be a month like 2026-12 (YYYY-MM)"}]}
 ```
 `type` is one of `/problems/validation-error`, `/problems/rule-violation`, `/problems/not-found`,
-`/problems/internal-error`, or `about:blank` for plain HTTP errors (unknown URL, wrong method).
+`/problems/unauthorized` (401), `/problems/conflict` (409), `/problems/internal-error`, or `about:blank` for plain HTTP errors (unknown URL, wrong method).
 
 ## Design
 ```
-api/               HTTP only, one router per topic: system, transactions, budgets, reports
-  problems.py      every error -> application/problem+json;  deps.py  Depends() -> services
+api/               HTTP only, one router per topic: system, auth, transactions, budgets, reports
+  problems.py      every error -> application/problem+json
+  deps.py          Depends(): CurrentUser (token -> user, or 401), services
+security.py        Argon2id password hashing (pwdlib), JWT issue / verify (PyJWT, HS256 only)
    ↓
-service.py         business rules: TransactionService, BudgetService, ReportService
+service.py         business rules: TransactionService, BudgetService, ReportService, AuthService
    ↓
 repository.py      storage interfaces (Protocols), Storage box, in-memory versions
 sql_repository.py  PostgreSQL versions: WHERE / ORDER BY / GROUP BY / upsert run in the database
@@ -93,10 +111,12 @@ schemas.py         Pydantic: TransactionCreate / Update / Out   domain.py  kinds
 main.py            create_app(): picks the storage, error handlers   app.py  the server's app
 ```
 Secrets: `.env` is git-ignored; only `.env.example` (no real password) is in the repository.
+`JWT_SECRET` signs every token: anyone who has it can log in as anyone, so it is long,
+random and only in `.env`.
 
 ## Quality checks
 ```
-uv run pytest                    # 160 tests; API tests run on memory AND PostgreSQL
+uv run pytest                    # 249 tests; API tests run on memory AND PostgreSQL
 uv run pytest -m "not postgres"  # without Docker
 uv run ruff check . && uv run mypy
 ```
