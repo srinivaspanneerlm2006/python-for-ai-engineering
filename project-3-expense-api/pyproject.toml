@@ -1,0 +1,47 @@
+[project]
+name = "expense-api"
+version = "0.1.0"
+description = "Expense tracker REST API: FastAPI, PostgreSQL, auth (Project 3)"
+readme = "README.md"
+authors = [
+    { name = "Sri", email = "srinivaspanneerlm2430@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi[standard]>=0.166.0",
+]
+
+[project.scripts]
+expense-api = "expense_api:main"
+
+[build-system]
+requires = ["uv_build>=0.13.13,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI's dependency style puts Depends()/Query() in argument defaults on purpose.
+extend-immutable-calls = ["fastapi.Depends", "fastapi.Query", "fastapi.Path"]
+
+[tool.mypy]
+strict = true
+files = ["src"]
+plugins = ["pydantic.mypy"]
+
+[tool.fastapi]
+entrypoint = "expense_api.main:app"
