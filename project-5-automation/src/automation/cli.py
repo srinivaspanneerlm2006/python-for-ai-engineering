@@ -1,11 +1,15 @@
-"""Command line: try the agent's tools by hand (M1). The agent itself arrives in M2.
+"""Command line for the agent and its tools.
+
+    automation ask "How much did I spend on food this month?"     one question (M2)
+    automation chat                                               a conversation (M2)
 
     automation tools                       list the tools (read / WRITE) and their arguments
     automation call find_transactions '{"month": "2026-12", "sort": "largest"}'
     automation call add_transaction '{"kind": "expense", "amount": 250, "category": "food"}'
                                            a write: shows the preview, asks, then runs
                                            (--yes skips the question)
-Needs the Expense API (Project 3) running and EXPENSE_API_EMAIL / EXPENSE_API_PASSWORD.
+Needs the Expense API (Project 3) running and EXPENSE_API_EMAIL / EXPENSE_API_PASSWORD;
+ask / chat also need GEMINI_API_KEY. Changes always show what they will do and ask first.
 """
 
 import argparse
@@ -13,8 +17,12 @@ import json
 import sys
 from collections.abc import Callable
 
+from langchain_core.messages import AnyMessage, HumanMessage, ToolMessage
+
+from automation.agent import ChatModel, answer_text, build_agent
 from automation.config import Settings
 from automation.expense_client import ApiError, ExpenseClient, make_http
+from automation.model import build_model
 from automation.tools import TOOLS, ToolArgsError, call_tool, preview
 
 
@@ -26,6 +34,9 @@ def build_parser() -> argparse.ArgumentParser:
     call.add_argument("tool", choices=sorted(TOOLS))
     call.add_argument("args", nargs="?", default="{}", help="arguments as a JSON object")
     call.add_argument("--yes", action="store_true", help="run a write tool without asking")
+    one = commands.add_parser("ask", help="ask the agent one question")
+    one.add_argument("question")
+    commands.add_parser("chat", help="talk to the agent (empty line or Ctrl+D ends)")
     return parser
 
 
@@ -34,10 +45,45 @@ def main(argv: list[str] | None = None, ask: Callable[[str], str] = input) -> in
     if args.command == "tools":
         return show_tools()
     try:
+        if args.command in ("ask", "chat"):
+            return talk(args, Settings(), ask, build_model)
         return run_call(args, Settings(), ask)
-    except (ApiError, ToolArgsError, ValueError) as error:
+    except (ApiError, ToolArgsError, ValueError, RuntimeError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
+
+
+def talk(
+    args: argparse.Namespace, settings: Settings, ask: Callable[[str], str],
+    make_model: Callable[[Settings], ChatModel],
+) -> int:  # fmt: skip
+    model = make_model(settings)  # first: a missing key fails before any login
+
+    def approve(tool: str, sentence: str) -> bool:
+        print(f"\n  ✋ {sentence}")
+        return ask("  Approve? [y/N] ").strip().lower() in ("y", "yes")
+
+    agent = build_agent(model, client(settings), approve, settings.agent_max_steps)
+    history: list[AnyMessage] = []
+    questions = [args.question] if args.command == "ask" else None
+    while True:
+        if questions is not None:
+            if not questions:
+                return 0
+            question = questions.pop()
+        else:
+            try:
+                question = ask("\nyou> ").strip()
+            except EOFError:
+                question = ""
+            if not question:
+                return 0
+        state = agent.invoke({"messages": [*history, HumanMessage(question)], "steps": 0})
+        history = state["messages"]
+        for message in state["messages"][-12:]:
+            if isinstance(message, ToolMessage) and message.status == "error":
+                print(f"  (tool {message.name}: {message.text[:160]})")
+        print(f"\nagent> {answer_text(state)}")
 
 
 def show_tools() -> int:

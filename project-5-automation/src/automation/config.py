@@ -15,7 +15,15 @@ class Settings(BaseSettings):
     expense_api_password: SecretStr | None = None
     expense_api_timeout_seconds: float = Field(10, gt=0, le=120)
 
-    @field_validator("expense_api_email", "expense_api_password", mode="before")
+    # M2 the agent's model: Gemini (same key as Project 4). Model ids change: check the
+    # Gemini models page. The SDK retries 429/5xx itself (max_retries).
+    gemini_api_key: SecretStr | None = None
+    agent_model: str = "gemini-3.8-flash"
+    agent_max_steps: int = Field(8, ge=1, le=30)  # model calls per question
+    agent_timeout_seconds: float = Field(60, gt=0, le=600)
+    agent_max_retries: int = Field(3, ge=0, le=10)
+
+    @field_validator("expense_api_email", "expense_api_password", "gemini_api_key", mode="before")
     @classmethod
     def empty_means_missing(cls, value: object) -> object:
         return None if value == "" else value

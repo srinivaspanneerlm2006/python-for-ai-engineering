@@ -74,3 +74,24 @@ def test_wrong_password_stops_with_exit_2(
         server, "agent@example.com", SecretStr("wrong password!!")))  # fmt: skip
     code, out = run(capsys, "call", "month_summary")
     assert code == 2 and "refused the agent's login" in out and "Expense API refused:" not in out
+
+
+def test_ask_and_chat_with_a_scripted_model(
+    use_api: ExpenseClient, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from langchain_core.messages import AIMessage
+    from scripted import ScriptedModel, call, tool_calls
+
+    model = ScriptedModel(
+        tool_calls(call("add_transaction", kind="expense", amount=60, category="food")),
+        AIMessage("Added ₹60.00 for food."),
+        AIMessage("You have one transaction."),
+    )
+    monkeypatch.setattr(cli, "build_model", lambda settings: model)
+    answers = iter(["add 60 for snacks", "y", "how many?", ""])
+    code = cli.main(["chat"], ask=lambda prompt: next(answers))
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "✋ Add expense ₹60.00 · food" in out
+    assert "agent> Added ₹60.00 for food." in out and "agent> You have one transaction." in out
+    assert len(model.seen[2]) > len(model.seen[0])  # the 2nd question saw the 1st turn

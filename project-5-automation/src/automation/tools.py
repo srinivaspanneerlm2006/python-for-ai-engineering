@@ -28,7 +28,14 @@ from datetime import date
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    ValidationError,
+    WithJsonSchema,
+)  # fmt: skip
 
 from automation.expense_client import (
     MONTH,
@@ -60,7 +67,10 @@ def _month(value: object) -> object:
 Amount = Annotated[
     Decimal,
     BeforeValidator(_no_float_noise),
-    Field(gt=0, max_digits=15, decimal_places=2, description="In rupees, e.g. 250 or 99.50"),
+    Field(gt=0, max_digits=15, decimal_places=2),
+    # What the MODEL sees: a plain number. (Pydantic's Decimal schema is "number or
+    # string with a pattern": correct, but needlessly hard for a model.)
+    WithJsonSchema({"type": "number", "description": "In rupees, e.g. 250 or 99.50"}),
 ]
 Month = Annotated[str, BeforeValidator(_month), Field(description="YYYY-MM, e.g. 2026-12")]
 Kind = Literal["income", "expense"]
@@ -247,6 +257,15 @@ class Tool:
 
     def schema(self) -> dict[str, Any]:
         return self.args.model_json_schema()
+
+    def spec(self) -> dict[str, Any]:
+        """The declaration the model sees (OpenAI-style function format; LangChain turns
+        it into a Gemini FunctionDeclaration). Without `title` and `additionalProperties`:
+        Gemini ignores them; extra arguments are still refused by Pydantic."""
+        parameters = {k: v for k, v in self.schema().items()
+                      if k not in ("title", "additionalProperties")}  # fmt: skip
+        function = {"name": self.name, "description": self.description, "parameters": parameters}
+        return {"type": "function", "function": function}
 
 
 TOOLS: dict[str, Tool] = {t.name: t for t in [
