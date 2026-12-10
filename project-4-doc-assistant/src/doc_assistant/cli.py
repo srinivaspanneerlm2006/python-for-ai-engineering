@@ -6,6 +6,7 @@
     doc-assistant search "question" [--mode hybrid|vector|keyword] [--k 5] [--source arxiv]
     doc-assistant eval [--k 5]       recall@k and MRR of each search mode (M3)
     doc-assistant ask "question" [--source arxiv] [--no-stream]   answer with sources (M4)
+    doc-assistant serve [--port 8000]   web page + HTTP API on 127.0.0.1 (M5)
 
 `inspect` needs no network and no database: it shows exactly what `ingest` would embed,
 and what was skipped and why. `ingest` is safe to repeat: unchanged documents are skipped
@@ -20,7 +21,6 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from google import genai
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -29,12 +29,13 @@ from doc_assistant.chunking import ChunkSettings, chunk_document
 from doc_assistant.config import Settings
 from doc_assistant.db import make_engine
 from doc_assistant.documents import Chunk
-from doc_assistant.embeddings import Embedder, EmbeddingError, FakeEmbedder, GeminiEmbedder
+from doc_assistant.embeddings import EmbeddingError
 from doc_assistant.evaluation import evaluate, load_questions
 from doc_assistant.ingest import Ingestor, Outcome, stats
-from doc_assistant.llm import LLM, FakeLLM, GeminiLLM, LLMError
+from doc_assistant.llm import LLMError
 from doc_assistant.loaders import LoadResult, load_arxiv, load_files
 from doc_assistant.retrieval import MODES, Filters, Hit, Retriever
+from doc_assistant.services import build_embedder, build_llm
 
 PROJECT = Path(__file__).resolve().parents[2]
 DEFAULT_ARXIV_DB = PROJECT.parent / "project-2-web-scraper/data/scraper.db"
@@ -71,6 +72,14 @@ def build_parser() -> argparse.ArgumentParser:
     ask.add_argument("question")
     ask.add_argument("--source", choices=["arxiv", "file"])
     ask.add_argument("--no-stream", action="store_true", help="print the answer only when done")
+
+    serve = commands.add_parser("serve", help="run the web page and HTTP API")
+    serve.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="127.0.0.1 = this computer only (default); 0.0.0.0 = whole network",
+    )
+    serve.add_argument("--port", type=int, default=8000)
     return parser
 
 
@@ -95,6 +104,8 @@ def main(argv: list[str] | None = None) -> int:
             return run_eval(args, Settings())
         if args.command == "ask":
             return ask(args, Settings())
+        if args.command == "serve":
+            return serve(args, Settings())
         chunking = ChunkSettings(args.max_chars, args.overlap)
         result = load(args)
         if args.command == "inspect":
@@ -147,27 +158,6 @@ def ingest(result: LoadResult, chunking: ChunkSettings, settings: Settings) -> i
     return 0
 
 
-def build_embedder(settings: Settings) -> Embedder:
-    if settings.embedder == "fake":
-        return FakeEmbedder()
-    client = gemini_client(settings, "EMBEDDER=fake")
-    return GeminiEmbedder(client, settings.embedding_model, settings.embed_batch_size)
-
-
-def build_llm(settings: Settings) -> LLM:
-    if settings.llm == "fake":
-        return FakeLLM()
-    return GeminiLLM(gemini_client(settings, "LLM=fake"), settings.generation_model)
-
-
-def gemini_client(settings: Settings, offline_hint: str) -> genai.Client:
-    if settings.gemini_api_key is None:
-        raise RuntimeError(
-            f"GEMINI_API_KEY is not set. Put it in .env, or try offline with {offline_hint}."
-        )
-    return genai.Client(api_key=settings.gemini_api_key.get_secret_value())
-
-
 def ask(args: argparse.Namespace, settings: Settings) -> int:
     embedder, llm = build_embedder(settings), build_llm(settings)
     stream = not args.no_stream
@@ -182,6 +172,18 @@ def ask(args: argparse.Namespace, settings: Settings) -> int:
         print("\n")  # the streamed text is already on screen; below: the checked result
     print(show_answer(answer, include_text=not stream or answer.status == "not_found"))
     return 0 if answer.status == "answered" else 1
+
+
+def serve(args: argparse.Namespace, settings: Settings) -> int:
+    import uvicorn  # only needed here: keeps the other commands fast to start
+
+    if args.host != "127.0.0.1" and settings.api_token is None:
+        print("warning: no API_TOKEN set, so anyone on the network can ask (using your Gemini "
+              "quota), upload and delete. Set API_TOKEN in .env.", file=sys.stderr)  # fmt: skip
+    logging.getLogger("doc_assistant").setLevel(logging.INFO)  # one line per request
+    uvicorn.run("doc_assistant.api.app:create_app", factory=True, host=args.host,
+                port=args.port)  # fmt: skip
+    return 0
 
 
 def show_answer(answer: Answer, include_text: bool = True) -> str:

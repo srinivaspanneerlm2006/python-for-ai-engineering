@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Document Assistant</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <h1>Document Assistant</h1>
+    <p id="health" class="muted">Checking the server…</p>
+  </header>
+
+  <main>
+    <section aria-labelledby="ask-title">
+      <h2 id="ask-title">Ask</h2>
+      <form id="ask-form">
+        <label for="question">Question</label>
+        <textarea id="question" rows="2" maxlength="2000" required
+          placeholder="Has reading numbers aloud been solved by frontier models?"></textarea>
+        <div class="row">
+          <label for="source">Search in</label>
+          <select id="source">
+            <option value="">all documents</option>
+            <option value="arxiv">arXiv papers</option>
+            <option value="file">my files</option>
+          </select>
+          <button type="submit" id="ask-button">Ask</button>
+        </div>
+      </form>
+      <div id="answer" aria-live="polite" hidden>
+        <p id="status" class="badge"></p>
+        <p id="answer-text"></p>
+        <ol id="citations"></ol>
+        <ul id="warnings" class="warnings"></ul>
+        <p id="usage" class="muted"></p>
+      </div>
+    </section>
+
+    <section aria-labelledby="docs-title">
+      <h2 id="docs-title">Documents</h2>
+      <form id="upload-form" class="row">
+        <label for="file">Add a .pdf, .md or .txt file</label>
+        <input type="file" id="file" accept=".pdf,.md,.markdown,.txt" required>
+        <button type="submit">Upload</button>
+      </form>
+      <p id="upload-result" class="muted" aria-live="polite"></p>
+      <table>
+        <thead><tr><th>Title</th><th>Source</th><th>Chunks</th><th></th></tr></thead>
+        <tbody id="documents"></tbody>
+      </table>
+      <p id="doc-count" class="muted"></p>
+    </section>
+
+    <details>
+      <summary>API token</summary>
+      <p class="muted">Only needed when the server sets <code>API_TOKEN</code>. Kept in this tab only.</p>
+      <input type="password" id="token" autocomplete="off" aria-label="API token">
+    </details>
+  </main>
+</body>
+</html>

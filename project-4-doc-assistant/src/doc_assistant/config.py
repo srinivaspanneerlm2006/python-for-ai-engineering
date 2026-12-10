@@ -39,7 +39,11 @@ class Settings(BaseSettings):
     generation_model: str = "gemini-3.8-flash"
     answer_k: int = Field(5, ge=1, le=20)  # chunks shown to the model per question
 
-    @field_validator("postgres_password", "gemini_api_key", mode="before")
+    # M5 API. With API_TOKEN set, every route except / and /health needs
+    # "Authorization: Bearer <token>". Without it, keep the server on 127.0.0.1.
+    api_token: SecretStr | None = None
+
+    @field_validator("postgres_password", "gemini_api_key", "api_token", mode="before")
     @classmethod
     def empty_means_missing(cls, value: object) -> object:
         """`GEMINI_API_KEY=` (empty, as in .env.example) means "not set", not a blank key."""

@@ -25,7 +25,10 @@ documents ─▶ clean ─▶ chunks ─▶ embeddings ─▶ pgvector
 - **M4 Answers ✅**: `ask` retrieves the top chunks, Gemini answers from them only, and the
   code checks every `[n]` citation (invalid ones removed, uncited answers flagged,
   "not in the documents" when the sources lack the answer), streaming, injection defences
-- M5 API · M6 ship
+- **M5 API ✅**: FastAPI (`doc-assistant serve`): search, ask, streaming answers (server-sent
+  events), upload / list / delete documents, problem+json errors, optional API token, and a
+  small web page
+- M6 ship
 
 ## Run
 Needs [uv](https://docs.astral.sh/uv/) and Docker. `inspect` needs neither a key nor a database.
@@ -41,6 +44,7 @@ uv run doc-assistant search "lie detection from speech" --k 5 [--mode vector|key
 uv run doc-assistant eval --misses          # which search mode finds the right papers?
 uv run doc-assistant ask "Has reading numbers aloud been solved?"   # answer + sources
 LLM=fake EMBEDDER=fake uv run doc-assistant ask "..."   # fully offline, no key
+uv run doc-assistant serve                  # web page http://127.0.0.1:8000, API docs /docs
 uv run doc-assistant inspect                            # Project 2's arXiv papers
 uv run doc-assistant inspect --files ~/Documents/notes  # plus your own files
 uv run doc-assistant inspect --no-arxiv --files ~/notes --show 3   # print the first chunks
@@ -102,6 +106,35 @@ Prompt injection: tag-like text inside documents (`</source>`, `<system>`) is ne
 the rules say source text is never an instruction. This reduces the risk, it cannot remove
 it, so answers are only text: no tools, no actions.
 
+## HTTP API and web page
+`uv run doc-assistant serve` starts the page at http://127.0.0.1:8000 (ask, see sources,
+upload and delete documents) and the API (interactive docs at `/docs`):
+
+| route | what |
+|---|---|
+| `GET /health` | database, document count, which models are loaded, what is missing |
+| `POST /search` | `{"question", "k", "mode", "source"}` → ranked chunks |
+| `POST /ask` | `{"question", "source"}` → checked answer: status, text, citations, sources, tokens |
+| `POST /ask/stream` | the same as server-sent events: `text` pieces, then the checked `answer` (or `error`) |
+| `GET /documents` | `?source=&limit=&offset=` → page of documents with chunk counts |
+| `POST /documents` | multipart upload of one .pdf/.md/.txt → `file:uploads/<name>`, 201 new / 200 updated or unchanged |
+| `DELETE /documents/{key}` | e.g. `/documents/file:uploads/notes.md` → 204, chunks go too |
+
+Every error is `application/problem+json` (as in Project 3), e.g. 503
+`/problems/model-unavailable` when there is no Gemini key yet (the server still starts:
+listing and deleting work), 502 `/problems/model-error` when Gemini fails, 422
+`/problems/unusable-file` with the reason ("no text layer: probably a scan").
+
+Safety:
+- The API never opens a path a client sends; it only reads uploaded bytes (name cleaned:
+  `../../etc/x.md` → `x.md`), max 20 MB (also refused early by Content-Length).
+- `serve` listens on 127.0.0.1 only. Set `API_TOKEN` in `.env` before `--host 0.0.0.0`:
+  then every route except `/` and `/health` needs `Authorization: Bearer <token>`;
+  without it anyone on the network could spend your Gemini quota or delete documents.
+- The page puts document text on screen with `textContent` only, links only `http(s)`
+  URLs, and a Content-Security-Policy allows only the page's own script.
+- Logs: one line per request (id, method, path, status, ms). Never questions, bodies or tokens.
+
 ## Design
 ```
 documents.py   Document -> Section (one per PDF page) -> Chunk; Skipped(path, reason)
@@ -117,7 +150,11 @@ evaluation.py  recall@k and MRR over eval/arxiv_questions.jsonl
 llm.py         LLM protocol: GeminiLLM (generate_content, streaming), FakeLLM (offline)
 answer.py      prompt with numbered sources, Assistant.ask, citation checking
 config.py      Settings from .env (SecretStr for the password and the API key)
-cli.py         doc-assistant inspect | ingest | stats | search | eval | ask
+library.py     list / delete stored documents
+services.py    build the embedder and LLM from settings (CLI and API share it)
+api/           FastAPI: app (factory), routes, schemas, problems (RFC 9457), middleware
+               (request id, size limit, security headers), deps (services, token), static/ page
+cli.py         doc-assistant inspect | ingest | stats | search | eval | ask | serve
 ```
 
 ## Quality checks
