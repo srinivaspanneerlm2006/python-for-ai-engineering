@@ -1,0 +1,14 @@
+# Never send these into the image build (secrets, local junk, test files, big folders).
+.env
+.env.*
+.venv
+.git
+**/__pycache__
+.mypy_cache
+.pytest_cache
+.ruff_cache
+*.pdf
+tests
+eval
+Dockerfile
+compose.yaml

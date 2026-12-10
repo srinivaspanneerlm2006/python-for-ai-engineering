@@ -7,6 +7,8 @@
     doc-assistant eval [--k 5]       recall@k and MRR of each search mode (M3)
     doc-assistant ask "question" [--source arxiv] [--no-stream]   answer with sources (M4)
     doc-assistant serve [--port 8000]   web page + HTTP API on 127.0.0.1 (M5)
+    doc-assistant eval-answers [--yes]  answer quality on eval/answer_questions.jsonl (M6)
+    doc-assistant usage [--days 30]     tokens (and cost, if prices are set) per day (M6)
 
 `inspect` needs no network and no database: it shows exactly what `ingest` would embed,
 and what was skipped and why. `ingest` is safe to repeat: unchanged documents are skipped
@@ -25,6 +27,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
 from doc_assistant.answer import Answer, Assistant
+from doc_assistant.answer_eval import CaseResult, evaluate_answers, load_cases, summarize
 from doc_assistant.chunking import ChunkSettings, chunk_document
 from doc_assistant.config import Settings
 from doc_assistant.db import make_engine
@@ -36,10 +39,12 @@ from doc_assistant.llm import LLMError
 from doc_assistant.loaders import LoadResult, load_arxiv, load_files
 from doc_assistant.retrieval import MODES, Filters, Hit, Retriever
 from doc_assistant.services import build_embedder, build_llm
+from doc_assistant.usage import Prices, metered, usage_report
 
 PROJECT = Path(__file__).resolve().parents[2]
 DEFAULT_ARXIV_DB = PROJECT.parent / "project-2-web-scraper/data/scraper.db"
 DEFAULT_QUESTIONS = PROJECT / "eval/arxiv_questions.jsonl"
+DEFAULT_ANSWER_CASES = PROJECT / "eval" / "answer_questions.jsonl"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -73,6 +78,16 @@ def build_parser() -> argparse.ArgumentParser:
     ask.add_argument("--source", choices=["arxiv", "file"])
     ask.add_argument("--no-stream", action="store_true", help="print the answer only when done")
 
+    answers = commands.add_parser("eval-answers", help="measure answer quality")
+    answers.add_argument("--questions", type=Path, default=DEFAULT_ANSWER_CASES)
+    answers.add_argument(
+        "--yes", action="store_true", help="really call Gemini (one answer per case: costs money)"
+    )
+    answers.add_argument("--failures", action="store_true", help="show the failed cases")
+
+    usage = commands.add_parser("usage", help="model calls, tokens and cost per day")
+    usage.add_argument("--days", type=int, default=30)
+
     serve = commands.add_parser("serve", help="run the web page and HTTP API")
     serve.add_argument(
         "--host",
@@ -104,6 +119,10 @@ def main(argv: list[str] | None = None) -> int:
             return run_eval(args, Settings())
         if args.command == "ask":
             return ask(args, Settings())
+        if args.command == "eval-answers":
+            return run_answer_eval(args, Settings())
+        if args.command == "usage":
+            return show_usage(args, Settings())
         if args.command == "serve":
             return serve(args, Settings())
         chunking = ChunkSettings(args.max_chars, args.overlap)
@@ -148,12 +167,9 @@ def ingest(result: LoadResult, chunking: ChunkSettings, settings: Settings) -> i
         if outcome != "unchanged":
             print(f"  {outcome:<9} {key}")
 
-    engine = make_engine(settings.database_url())
-    try:
-        sessions = sessionmaker(engine, expire_on_commit=False)
+    with database(settings) as sessions:
+        embedder, _ = metered(embedder, None, sessions)
         report = Ingestor(sessions, embedder, chunking).ingest(result.documents, progress)
-    finally:
-        engine.dispose()
     print(report.summary())
     return 0
 
@@ -166,7 +182,9 @@ def ask(args: argparse.Namespace, settings: Settings) -> int:
         print(piece, end="", flush=True)
 
     with database(settings) as sessions:
-        assistant = Assistant(Retriever(sessions, embedder), llm, settings.answer_k)
+        embedder, metered_llm = metered(embedder, llm, sessions)
+        assert metered_llm is not None
+        assistant = Assistant(Retriever(sessions, embedder), metered_llm, settings.answer_k)
         answer = assistant.ask(args.question, Filters(source=args.source), show if stream else None)
     if stream and answer.sources and answer.status != "not_found":
         print("\n")  # the streamed text is already on screen; below: the checked result
@@ -180,7 +198,6 @@ def serve(args: argparse.Namespace, settings: Settings) -> int:
     if args.host != "127.0.0.1" and settings.api_token is None:
         print("warning: no API_TOKEN set, so anyone on the network can ask (using your Gemini "
               "quota), upload and delete. Set API_TOKEN in .env.", file=sys.stderr)  # fmt: skip
-    logging.getLogger("doc_assistant").setLevel(logging.INFO)  # one line per request
     uvicorn.run("doc_assistant.api.app:create_app", factory=True, host=args.host,
                 port=args.port)  # fmt: skip
     return 0
@@ -212,6 +229,7 @@ def database(settings: Settings) -> Iterator[sessionmaker[Session]]:
 def search(args: argparse.Namespace, settings: Settings) -> int:
     embedder = build_embedder(settings)
     with database(settings) as sessions:
+        embedder, _ = metered(embedder, None, sessions)
         hits = Retriever(sessions, embedder).search(
             args.question, args.k, args.mode, Filters(source=args.source)
         )
@@ -233,6 +251,7 @@ def run_eval(args: argparse.Namespace, settings: Settings) -> int:
     questions = load_questions(args.questions)
     embedder = build_embedder(settings)
     with database(settings) as sessions:
+        embedder, _ = metered(embedder, None, sessions)
         scores = evaluate(Retriever(sessions, embedder), questions, args.k)
     print(f"{len(questions)} questions, embedder {embedder.model}, top {args.k} documents")
     print(f"{'mode':<8} {'recall@' + str(args.k):>9} {'MRR':>6}")
@@ -242,6 +261,63 @@ def run_eval(args: argparse.Namespace, settings: Settings) -> int:
         for result in scores:
             for question in result.misses:
                 print(f"  {result.mode} missed: {question}")
+    return 0
+
+
+def run_answer_eval(args: argparse.Namespace, settings: Settings) -> int:
+    cases = load_cases(args.questions)
+    if settings.llm == "gemini" and not args.yes:
+        print(f"This asks Gemini {len(cases)} questions (model {settings.generation_model}),"
+              " which costs money. Run again with --yes, or offline with LLM=fake.")  # fmt: skip
+        return 2
+    embedder, llm = build_embedder(settings), build_llm(settings)
+
+    def progress(result: CaseResult) -> None:
+        mark = "ok  " if result.passed else "FAIL"
+        print(f"  {mark} {result.answer.status:<11} {result.case.question[:70]}", flush=True)
+
+    with database(settings) as sessions:
+        embedder, metered_llm = metered(embedder, llm, sessions)
+        assert metered_llm is not None
+        assistant = Assistant(Retriever(sessions, embedder), metered_llm, settings.answer_k)
+        results = evaluate_answers(assistant, cases, progress)
+    s = summarize(results)
+    print(f"\n{s.cases} cases, LLM {llm.model}, embedder {embedder.model}")
+    print(f"answerable ({s.answerable}): answered {s.answered:.0%}, "
+          f"right source {s.right_source:.0%}, facts {s.facts:.0%}")  # fmt: skip
+    print(f"unanswerable ({s.unanswerable}): refused {s.refused:.0%}")
+    print(f"tokens: {s.input_tokens} in, {s.output_tokens} out")
+    if args.failures:
+        for result in results:
+            if not result.passed:
+                print(f"\n- {result.case.question}\n  [{result.answer.status}] "
+                      f"{result.answer.text[:300]}")  # fmt: skip
+    return 0
+
+
+def show_usage(args: argparse.Namespace, settings: Settings) -> int:
+    prices = Prices(settings.price_input_per_million, settings.price_output_per_million,
+                    settings.price_embedding_per_million)  # fmt: skip
+    with database(settings) as sessions:
+        lines = usage_report(sessions, args.days, prices)
+    if not lines:
+        print(f"No model calls in the last {args.days} days.")
+        return 0
+    print(f"{'day':<10} {'operation':<15} {'model':<22} {'calls':>5} {'items':>6} "
+          f"{'tokens in':>10} {'out':>8} {'cost $':>9}")  # fmt: skip
+    total, complete = 0.0, True
+    for line in lines:
+        cost = "?" if line.cost is None else f"{line.cost:.4f}"
+        total += line.cost or 0.0
+        complete = complete and line.cost is not None
+        tokens_in = f"{line.input_tokens}" + ("*" if line.calls_without_tokens else "")
+        print(f"{line.day.isoformat():<10} {line.operation:<15} {line.model[:22]:<22} "
+              f"{line.calls:>5} {line.items:>6} {tokens_in:>10} {line.output_tokens:>8} "
+              f"{cost:>9}")  # fmt: skip
+    print(f"total cost: ${total:.4f}" + ("" if complete else " (incomplete: see ? and *)"))
+    if not complete:
+        print("? = no price set (PRICE_*_PER_MILLION in .env) or tokens not reported; "
+              "* = some calls had no token count")  # fmt: skip
     return 0
 
 

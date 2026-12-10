@@ -20,12 +20,14 @@ from sqlalchemy.orm import sessionmaker
 
 from doc_assistant.api import middleware, routes
 from doc_assistant.api.deps import Services
+from doc_assistant.api.limits import RateLimiter
 from doc_assistant.api.problems import install_problem_handlers
 from doc_assistant.config import Settings
 from doc_assistant.db import make_engine
 from doc_assistant.embeddings import Embedder
 from doc_assistant.llm import LLM
 from doc_assistant.services import build_embedder, build_llm
+from doc_assistant.usage import MeteredEmbedder, MeteredLLM, UsageLog
 
 logger = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
@@ -58,8 +60,22 @@ def build_services(settings: Settings) -> tuple[Services, object]:
     for problem in problems:
         logger.warning("%s", problem)
     sessions = sessionmaker(engine, expire_on_commit=False)
+    log = UsageLog(sessions)  # every model call leaves a row in `usage`
+    embedder = MeteredEmbedder(embedder, log) if embedder else None
+    llm = MeteredLLM(llm, log) if llm else None
+    limit = settings.rate_limit_per_minute
+    limiter = RateLimiter(limit) if limit else None
     return Services(sessions, embedder, llm, settings.answer_k, settings.api_token,
-                    problems), engine  # fmt: skip
+                    problems, limiter), engine  # fmt: skip
+
+
+def configure_logging() -> None:
+    """One readable line per request from our loggers, also when uvicorn is started
+    directly (in Docker); uvicorn sets up only its own loggers."""
+    if not logging.getLogger().handlers:
+        logging.basicConfig(level=logging.WARNING,
+                            format="%(asctime)s %(levelname)s %(name)s: %(message)s")  # fmt: skip
+    logging.getLogger("doc_assistant").setLevel(logging.INFO)
 
 
 def create_app(services: Services | None = None) -> FastAPI:
@@ -69,6 +85,7 @@ def create_app(services: Services | None = None) -> FastAPI:
             app.state.services = services
             yield
             return
+        configure_logging()
         built, engine = build_services(Settings())
         app.state.services = built
         try:
@@ -76,7 +93,7 @@ def create_app(services: Services | None = None) -> FastAPI:
         finally:
             engine.dispose()  # type: ignore[attr-defined]
 
-    app = FastAPI(title="Document Assistant", version="0.5.0", description=DESCRIPTION,
+    app = FastAPI(title="Document Assistant", version="1.0.0", description=DESCRIPTION,
                   lifespan=lifespan)  # fmt: skip
     if services is not None:
         app.state.services = services

@@ -67,6 +67,7 @@ class GeminiEmbedder:
         self.client = client
         self.model = model
         self.batch_size = batch_size
+        self.input_tokens = 0  # as reported by the API; read by usage.MeteredEmbedder
 
     def embed_documents(self, items: Sequence[DocumentText]) -> list[list[float]]:
         texts = [document_prompt(item) for item in items]
@@ -89,11 +90,22 @@ class GeminiEmbedder:
             )
         except genai.errors.APIError as error:
             raise EmbeddingError(f"Gemini embedding request failed: {error}") from error
+        self.input_tokens += reported_tokens(response)
         if response.truncated:
             logger.warning("Gemini truncated at least one input (over the token limit)")
         vectors = [list(e.values or []) for e in response.embeddings or []]
         check_vectors(vectors, expected=len(texts))
         return vectors
+
+
+def reported_tokens(response: types.EmbedContentResponse) -> int:
+    """Tokens the API says it read: the usage total, else the per-text counts, else 0."""
+    usage = response.usage_metadata
+    if usage is not None and usage.prompt_token_count:
+        return usage.prompt_token_count
+    return sum(
+        int(e.statistics.token_count or 0) for e in response.embeddings or [] if e.statistics
+    )
 
 
 def check_vectors(vectors: list[list[float]], expected: int) -> None:

@@ -39,11 +39,33 @@ class Settings(BaseSettings):
     generation_model: str = "gemini-3.8-flash"
     answer_k: int = Field(5, ge=1, le=20)  # chunks shown to the model per question
 
+    # M6 Gemini reliability. Attempts include the first call: 4 = up to 3 retries, waiting
+    # about 1 s, 2 s, 4 s (+ random jitter) on 408/429/5xx and network errors.
+    gemini_attempts: int = Field(4, ge=1, le=10)
+    gemini_timeout_seconds: float = Field(60, gt=0, le=600)
+
+    # Prices in USD per 1 million tokens, for `doc-assistant usage`. Not built in: they
+    # change and differ by model and tier. Copy them from the Gemini pricing page.
+    price_input_per_million: float | None = Field(None, ge=0)
+    price_output_per_million: float | None = Field(None, ge=0)
+    price_embedding_per_million: float | None = Field(None, ge=0)
+
     # M5 API. With API_TOKEN set, every route except / and /health needs
     # "Authorization: Bearer <token>". Without it, keep the server on 127.0.0.1.
     api_token: SecretStr | None = None
+    # M6: requests per minute per client for routes that call Gemini (ask, search, upload).
+    # 0 = no limit.
+    rate_limit_per_minute: int = Field(20, ge=0, le=10_000)
 
-    @field_validator("postgres_password", "gemini_api_key", "api_token", mode="before")
+    @field_validator(
+        "postgres_password",
+        "gemini_api_key",
+        "api_token",
+        "price_input_per_million",
+        "price_output_per_million",
+        "price_embedding_per_million",
+        mode="before",
+    )
     @classmethod
     def empty_means_missing(cls, value: object) -> object:
         """`GEMINI_API_KEY=` (empty, as in .env.example) means "not set", not a blank key."""

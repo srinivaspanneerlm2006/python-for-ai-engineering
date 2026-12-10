@@ -14,6 +14,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import SecretStr
 from sqlalchemy.orm import Session, sessionmaker
 
+from doc_assistant.api.limits import RateLimiter, retry_after
 from doc_assistant.api.problems import ApiError
 from doc_assistant.embeddings import Embedder
 from doc_assistant.llm import LLM
@@ -27,6 +28,7 @@ class Services:
     answer_k: int = 5
     api_token: SecretStr | None = None
     problems: list[str] = field(default_factory=list)
+    limiter: RateLimiter | None = None
 
 
 def services(request: Request) -> Services:
@@ -71,6 +73,19 @@ def require_token(
         raise ApiError(401, "/problems/unauthorized", "Authentication required",
                        "Send the API token: Authorization: Bearer <token>.",
                        headers={"WWW-Authenticate": "Bearer"})  # fmt: skip
+
+
+def rate_limited(s: ServicesDep, request: Request) -> None:
+    """For routes that call Gemini: each costs money and quota, so each client gets a
+    budget (see limits.py). Runs after the token check: strangers are refused first."""
+    if s.limiter is None:
+        return
+    client = request.client.host if request.client else "unknown"
+    wait = s.limiter.take(client)
+    if wait:
+        raise ApiError(429, "/problems/rate-limited", "Too many requests",
+                       f"Slow down: try again in {retry_after(wait)} s.",
+                       headers={"Retry-After": retry_after(wait)})  # fmt: skip
 
 
 EmbedderDep = Annotated[Embedder, Depends(embedder)]

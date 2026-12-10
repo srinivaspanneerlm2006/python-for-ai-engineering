@@ -9,7 +9,7 @@ type hints, tests, linting and documentation.
 | 1 | [Expense Tracker](project-1-expense-tracker/) | Core Python, data modelling, SQLite, file handling (CSV/JSON/PDF), CLI + local web UI, testing | ✅ Done |
 | 2 | [Professional Web Scraper](project-2-web-scraper/) | HTTP, HTML parsing, retries, rate limits, data pipelines | ✅ Done |
 | 3 | [Expense API](project-3-expense-api/) | FastAPI, the Project 1 domain exposed as an API, auth, PostgreSQL | ✅ Done |
-| 4 | [AI Document Assistant (RAG)](project-4-doc-assistant/) | Document loading, embeddings, retrieval, LLM answers with sources | 🚧 M5 of 6 done |
+| 4 | [AI Document Assistant (RAG)](project-4-doc-assistant/) | Document loading, embeddings, retrieval, LLM answers with sources | ✅ v1.0.0 (Gemini run pending key) |
 | 5 | AI Automation System | Agents and workflows that reuse the Project 3 API skills | ⏳ |
 
 ## Project 1: Expense Tracker

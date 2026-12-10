@@ -1,5 +1,7 @@
 # Document Assistant
 
+[![Document Assistant CI](https://github.com/srinivaspanneerlm2006/python-for-ai-engineering/actions/workflows/doc-assistant.yml/badge.svg)](https://github.com/srinivaspanneerlm2006/python-for-ai-engineering/actions/workflows/doc-assistant.yml)
+
 Project 4 of my [*Python for AI Engineering*](../README.md) roadmap: ask questions about
 your documents and get answers **with sources** (retrieval-augmented generation, "RAG").
 Documents are the arXiv papers collected by [Project 2](../project-2-web-scraper/) plus your
@@ -28,7 +30,13 @@ documents ─▶ clean ─▶ chunks ─▶ embeddings ─▶ pgvector
 - **M5 API ✅**: FastAPI (`doc-assistant serve`): search, ask, streaming answers (server-sent
   events), upload / list / delete documents, problem+json errors, optional API token, and a
   small web page
-- M6 ship
+- **M6 Quality + ship ✅**: answer evaluation (`eval-answers`, 19 cases incl. 6 the documents
+  cannot answer), token/cost log (`usage`), Gemini retries with backoff, API rate limits,
+  CI on GitHub (pgvector + the Docker stack), Docker image + compose. v1.0.0
+
+> **Not yet measured with Gemini.** Everything was built and tested without a Gemini key
+> (fakes offline, stub/fake servers in tests). Real numbers come from one run of
+> `ingest`, `eval` and `eval-answers --yes` once `GEMINI_API_KEY` is set.
 
 ## Run
 Needs [uv](https://docs.astral.sh/uv/) and Docker. `inspect` needs neither a key nor a database.
@@ -45,6 +53,8 @@ uv run doc-assistant eval --misses          # which search mode finds the right 
 uv run doc-assistant ask "Has reading numbers aloud been solved?"   # answer + sources
 LLM=fake EMBEDDER=fake uv run doc-assistant ask "..."   # fully offline, no key
 uv run doc-assistant serve                  # web page http://127.0.0.1:8000, API docs /docs
+uv run doc-assistant eval-answers --yes     # answer quality (asks Gemini 19 questions: costs money)
+uv run doc-assistant usage --days 7         # model calls, tokens, cost per day
 uv run doc-assistant inspect                            # Project 2's arXiv papers
 uv run doc-assistant inspect --files ~/Documents/notes  # plus your own files
 uv run doc-assistant inspect --no-arxiv --files ~/notes --show 3   # print the first chunks
@@ -135,6 +145,41 @@ Safety:
   URLs, and a Content-Security-Policy allows only the page's own script.
 - Logs: one line per request (id, method, path, status, ms). Never questions, bodies or tokens.
 
+## Docker
+```
+cp .env.example .env               # POSTGRES_PASSWORD, GEMINI_API_KEY, API_TOKEN, ...
+docker compose up -d --build api   # db (healthy) -> migrate (exits 0) -> api
+open http://127.0.0.1:8040         # API_PORT changes it; published on 127.0.0.1 only
+```
+Two-stage image (no uv, tests or `.env` inside), runs as uid 10001, read-only filesystem
+with a small `/tmp` for uploads, all Linux capabilities dropped, a health check calling
+`/health`. Secrets come from `.env` at run time, never from the image. To ingest the arXiv
+papers, run `uv run doc-assistant ingest` on the host (it uses the same database on 5435).
+
+## Running it for real: cost, limits, failures
+- **Retries.** Every Gemini call retries temporary errors (408, 429, 5xx, network) with
+  exponential backoff + jitter, `GEMINI_ATTEMPTS=4` in total, `GEMINI_TIMEOUT_SECONDS=60`.
+  Bad requests and bad keys (400/401/403) fail at once: retrying cannot fix them.
+  Tested against a local fake Gemini HTTP server: 503, 429, then success = 3 requests.
+- **Rate limits.** `/ask`, `/ask/stream`, `/search` and uploads share a token bucket per
+  client IP: `RATE_LIMIT_PER_MINUTE=20` (bursts up to 20, then 1 every 3 s), then
+  `429` + `Retry-After`. In memory: per process, reset on restart.
+- **Usage.** Each model call adds a row to `usage` (operation, model, counts, tokens as the
+  API reported them; never questions or text). `doc-assistant usage` sums them per day;
+  with `PRICE_*_PER_MILLION` in `.env` it shows cost. Prices are not built in: they change.
+  Unknown token counts show as `?`/`*`, never as $0.
+- **Answer quality.** `eval-answers` asks `eval/answer_questions.jsonl`: answerable cases
+  must be `answered`, cite the right paper and contain the expected facts; unanswerable
+  ones ("What is the capital of Australia?", "What dose of aspirin...?") must be refused.
+
+  | run | answered | right source | facts | refused |
+  |---|---|---|---|---|
+  | offline fakes (no key) | 100% | 100% | 5% | 0% |
+  | Gemini | not run yet | | | |
+
+  The fake LLM only quotes sentence one and never refuses, so the eval correctly fails it:
+  search found the right paper every time, refusing is the model's job.
+
 ## Design
 ```
 documents.py   Document -> Section (one per PDF page) -> Chunk; Skipped(path, reason)
@@ -154,7 +199,11 @@ library.py     list / delete stored documents
 services.py    build the embedder and LLM from settings (CLI and API share it)
 api/           FastAPI: app (factory), routes, schemas, problems (RFC 9457), middleware
                (request id, size limit, security headers), deps (services, token), static/ page
+usage.py       usage table, MeteredLLM / MeteredEmbedder wrappers, daily report
+answer_eval.py answer cases, judging (status, source, facts, refusal), summary
+api/limits.py  token-bucket rate limiter
 cli.py         doc-assistant inspect | ingest | stats | search | eval | ask | serve
+               | eval-answers | usage
 ```
 
 ## Quality checks
@@ -165,4 +214,7 @@ uv run ruff check . && uv run mypy
 ```
 Tests never call Gemini: the embedder and the LLM are tested through stub clients that
 record the exact request (Content per text, prefixes, batch sizes, system instruction) and
-replay API answers (blocked, safety stop, MAX_TOKENS, server errors).
+replay API answers (blocked, safety stop, MAX_TOKENS, server errors); retries are tested
+with the real SDK against a local fake server. CI (`.github/workflows/doc-assistant.yml`)
+runs all of it on PostgreSQL + pgvector, then builds the image and smoke-tests the compose
+stack (auth, upload, ask, delete, non-root, read-only).

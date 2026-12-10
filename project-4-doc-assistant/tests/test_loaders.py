@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from doc_assistant.cli import main
-from doc_assistant.loaders import drop_repeated_lines, load_arxiv, load_files
+from doc_assistant.loaders import drop_repeated_lines, load_arxiv, load_files, useful_title
 
 FILES = Path(__file__).parent / "fixtures" / "files"
 PAPER = {
@@ -123,6 +123,7 @@ def test_running_headers_and_footers_are_removed() -> None:
     report = {d.key: d for d in load_files(FILES).documents}["file:report.pdf"]
     texts = [s.text for s in report.sections]
     assert [s.page for s in report.sections] == [1, 2, 3, 4]
+    assert report.title == "report"  # its metadata title is reportlab's "untitled"
     assert texts[0] == "Revenue grew in the northern region. Costs stayed flat. Hiring slowed."
     assert not any("Page" in t for t in texts)  # "Page 1 of 4" ... "Page 4 of 4"
     # The same words INSIDE a page body are kept: only top/bottom lines are candidates.
@@ -141,3 +142,15 @@ def test_running_headers_and_footers_are_removed() -> None:
 )  # fmt: skip
 def test_drop_repeated_lines(pages: list[str], expected: list[str] | None) -> None:
     assert drop_repeated_lines(pages) == (pages if expected is None else expected)
+
+
+@pytest.mark.parametrize(
+    ("raw", "kept"),
+    [("RAG Field Guide", "RAG Field Guide"), ("untitled", ""), ("Untitled Document", ""),
+     ("Microsoft Word - draft3.docx", ""), ("Microsoft Word - Annual Plan", "Annual Plan"),
+     ("main.tex", ""), ("paper.dvi", ""),
+     ("Attention Is All You Need", "Attention Is All You Need"),
+     ],
+)  # fmt: skip
+def test_placeholder_pdf_titles_are_ignored(raw: str, kept: str) -> None:
+    assert useful_title(raw) == kept

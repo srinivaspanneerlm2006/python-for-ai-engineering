@@ -199,4 +199,18 @@ def _pdf_sections(path: Path) -> tuple[list[Section], str]:
     sections = [Section(text, page) for page, text in pages if text]
     if pages and not sections:
         raise UnusableFile("no text layer: probably a scan (would need OCR)")
-    return sections, clean_text(title)
+    return sections, useful_title(clean_text(title))
+
+
+PLACEHOLDER_TITLES = {"untitled", "untitled document", "document", "title", "none", "unknown"}
+FILE_NAME_TITLE = re.compile(r"\S+\.(docx?|tex|dvi|pdf|odt|rtf|pptx?|txt)", re.IGNORECASE)
+
+
+def useful_title(title: str) -> str:
+    """PDF metadata titles are often junk that tools write by default: 'untitled',
+    'Microsoft Word - draft3.docx', 'main.tex'. Those become '' so the caller falls back
+    to the file name, which at least tells documents apart."""
+    title = title.removeprefix("Microsoft Word - ").strip()
+    if title.lower() in PLACEHOLDER_TITLES or FILE_NAME_TITLE.fullmatch(title):
+        return ""
+    return title

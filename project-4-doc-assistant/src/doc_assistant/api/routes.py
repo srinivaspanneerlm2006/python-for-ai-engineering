@@ -18,7 +18,7 @@ from fastapi.sse import EventSourceResponse, ServerSentEvent
 from sqlalchemy import text
 
 from doc_assistant.answer import Answer, Assistant
-from doc_assistant.api.deps import EmbedderDep, LLMDep, ServicesDep, require_token
+from doc_assistant.api.deps import EmbedderDep, LLMDep, ServicesDep, rate_limited, require_token
 from doc_assistant.api.problems import ApiError, describe, responses
 from doc_assistant.api.schemas import (
     AnswerOut,
@@ -39,6 +39,7 @@ from doc_assistant.retrieval import Filters, Retriever
 
 public = APIRouter()
 router = APIRouter(dependencies=[Depends(require_token)], responses=responses(401, 422))
+LIMITED = [Depends(rate_limited)]  # routes that call Gemini
 UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
@@ -68,7 +69,7 @@ def documents(
 
 
 @router.post("/documents", response_model=UploadResult, status_code=201, tags=["documents"],
-             responses=responses(413, 415, 503))  # fmt: skip
+             dependencies=LIMITED, responses=responses(413, 415, 429, 503))  # fmt: skip
 def upload(
     s: ServicesDep, embedder: EmbedderDep, file: UploadFile, response: Response
 ) -> UploadResult:
@@ -121,7 +122,7 @@ def remove(s: ServicesDep, key: str) -> Response:
 
 
 @router.post("/search", response_model=SearchResponse, tags=["answers"],
-             responses=responses(503))  # fmt: skip
+             dependencies=LIMITED, responses=responses(429, 503))  # fmt: skip
 def search(s: ServicesDep, embedder: EmbedderDep, body: SearchRequest) -> SearchResponse:
     hits = Retriever(s.sessions, embedder).search(
         body.question, body.k, body.mode, Filters(source=body.source)
@@ -130,7 +131,8 @@ def search(s: ServicesDep, embedder: EmbedderDep, body: SearchRequest) -> Search
                           hits=[HitOut.of(h) for h in hits])  # fmt: skip
 
 
-@router.post("/ask", response_model=AnswerOut, tags=["answers"], responses=responses(502, 503))
+@router.post("/ask", response_model=AnswerOut, tags=["answers"], dependencies=LIMITED,
+             responses=responses(429, 502, 503))  # fmt: skip
 def ask(s: ServicesDep, embedder: EmbedderDep, llm: LLMDep, body: AskRequest) -> AnswerOut:
     """The whole answer at once. `status` says how far to trust it (see AnswerOut)."""
     assistant = Assistant(Retriever(s.sessions, embedder), llm, s.answer_k)
@@ -138,7 +140,7 @@ def ask(s: ServicesDep, embedder: EmbedderDep, llm: LLMDep, body: AskRequest) ->
 
 
 @router.post("/ask/stream", response_class=EventSourceResponse, tags=["answers"],
-             responses=responses(503))  # fmt: skip
+             dependencies=LIMITED, responses=responses(429, 503))  # fmt: skip
 def ask_stream(
     s: ServicesDep, embedder: EmbedderDep, llm: LLMDep, body: AskRequest
 ) -> Iterator[ServerSentEvent]:

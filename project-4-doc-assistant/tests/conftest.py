@@ -64,4 +64,5 @@ def pg_sessions(pg_engine: Engine) -> sessionmaker[Session]:
     """Empty tables before each test (chunks go with their documents: ON DELETE CASCADE)."""
     with pg_engine.begin() as conn:
         conn.execute(text("DELETE FROM documents"))
+        conn.execute(text("DELETE FROM usage"))
     return sessionmaker(pg_engine, expire_on_commit=False)

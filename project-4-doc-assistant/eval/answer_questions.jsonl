@@ -1,0 +1,19 @@
+{"question": "How many question-answer pairs does the IndicIPR-QA benchmark contain?", "relevant": ["arxiv:2610.40518"], "expect": [["4,462", "4462"]]}
+{"question": "How many cardiology case reports are in the CardioCCC corpus, and in which language were they originally published?", "relevant": ["arxiv:2611.07940"], "expect": [["508"], ["Spanish"]]}
+{"question": "What macro-F1 did the SZED team reach on ArGuard Track A1?", "relevant": ["arxiv:2610.26972"], "expect": [["0.7597"]]}
+{"question": "Which two models' embeddings does SZED fuse for Arabic hateful meme detection?", "relevant": ["arxiv:2610.26972"], "expect": [["MARBERT"], ["CLIP"]]}
+{"question": "Which model did QMUL_AK adapt for Arabic function calling, and with which fine-tuning method?", "relevant": ["arxiv:2610.37995"], "expect": [["ALLaM"], ["LoRA", "low-rank"]]}
+{"question": "How many prompts and how many LLMs are in the Fluent but Fallible hallucination benchmark?", "relevant": ["arxiv:2610.27034"], "expect": [["70", "seventy"], ["ten", "10"]]}
+{"question": "In BIRD-Persona, which performs better, SQL or pandas, and for how many of the nine systems?", "relevant": ["arxiv:2611.28542"], "expect": [["SQL"], ["eight", "8"]]}
+{"question": "Which model was fine-tuned for cross-lingual Marathi summarization?", "relevant": ["arxiv:2610.38267"], "expect": [["IndicTrans2"]]}
+{"question": "What training objective does the CEFR level assessment paper propose?", "relevant": ["arxiv:2610.41553"], "expect": [["focal loss", "focal"], ["contrastive"]]}
+{"question": "What Cohen's kappa does the Nepali election commitments dataset have?", "relevant": ["arxiv:2610.32150"], "expect": [["0.777"]]}
+{"question": "How does Propasafe-Hybrid keep the cost of LLM inference down?", "relevant": ["arxiv:2610.33464"], "expect": [["pre-filter", "prefilter", "filtering"]]}
+{"question": "Has reading numbers aloud as words been solved by frontier models?", "relevant": ["arxiv:2610.24894"], "expect": [["solved"]]}
+{"question": "How many samples does the CS-SeLeRoSa code-mixed Romanian satire dataset add?", "relevant": ["arxiv:2610.29907"], "expect": [["600k", "600,000", "600 000", "600 thousand"]]}
+{"question": "What is the capital of Australia?", "relevant": [], "expect": []}
+{"question": "Who won the 2022 FIFA World Cup?", "relevant": [], "expect": []}
+{"question": "How many parameters does GPT-4 have?", "relevant": [], "expect": []}
+{"question": "What dose of aspirin is recommended after a heart attack?", "relevant": [], "expect": []}
+{"question": "Which GPUs did the BIRD-Persona authors use to run their evaluations?", "relevant": [], "expect": []}
+{"question": "How much does a licence for the IndicIPR-QA dataset cost?", "relevant": [], "expect": []}

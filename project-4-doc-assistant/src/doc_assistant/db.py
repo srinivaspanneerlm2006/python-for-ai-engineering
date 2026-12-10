@@ -95,6 +95,31 @@ class ChunkRow(Base):
     )
 
 
+class UsageRow(Base):
+    """One row per model call that costs money: what was used, never what was asked.
+    Token counts are NULL when the API did not report them (we do not guess)."""
+
+    __tablename__ = "usage"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True
+    )
+    operation: Mapped[str] = mapped_column(String(30))  # answer | embed_documents | embed_query
+    model: Mapped[str] = mapped_column(String(100))
+    items: Mapped[int]  # texts embedded, or 1 answer
+    characters: Mapped[int]  # characters sent
+    input_tokens: Mapped[int | None]
+    output_tokens: Mapped[int | None]
+
+    __table_args__ = (
+        CheckConstraint(
+            "operation IN ('answer', 'embed_documents', 'embed_query')", name="operation_known"
+        ),
+        CheckConstraint("items >= 0 AND characters >= 0", name="counts_not_negative"),
+    )
+
+
 # Text search configuration: English stemming + stop words ("the", "and" are ignored).
 # Written as SQL, not a bound parameter: to_tsvector() needs the type regconfig.
 ENGLISH: ColumnElement[Any] = literal_column("'english'::regconfig")

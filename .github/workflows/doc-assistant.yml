@@ -1,0 +1,113 @@
+# Continuous Integration for Project 4 (Document Assistant). Same shape as Project 3:
+#   check : locked install, lint, types, migrations, every test on a real pgvector database
+#   image : build the Docker image and run the compose stack like a user, then call it
+# Never calls Gemini: tests use stubs and fakes; the image runs with EMBEDDER/LLM=fake.
+name: Document Assistant
+
+on:
+  push:
+    branches: [main]
+    paths: ["project-4-doc-assistant/**", ".github/workflows/doc-assistant.yml"]
+  pull_request:
+    paths: ["project-4-doc-assistant/**", ".github/workflows/doc-assistant.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: doc-assistant-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: project-4-doc-assistant
+
+    services:
+      postgres: # PostgreSQL 18 with pgvector, alive only while this job runs
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_USER: docs
+          # Not a real secret: a disposable database on a disposable machine.
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: docs
+        ports: ["5435:5432"] # the laptop's port, so Settings' default works
+        options: >-
+          --health-cmd "pg_isready -U docs -d docs"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+
+    env:
+      POSTGRES_PASSWORD: ci-only-password
+      REQUIRE_POSTGRES: "1" # missing database = FAIL, never a silent skip
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: project-4-doc-assistant/uv.lock
+
+      - name: Install exactly the locked versions
+        run: uv sync --locked
+
+      - name: Lint and format
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+
+      - name: Type check
+        run: uv run mypy
+
+      - name: Migrations apply, and match the models
+        run: |
+          uv run alembic upgrade head
+          uv run alembic check
+
+      - name: Tests (PostgreSQL + pgvector, fakes for Gemini)
+        run: uv run pytest -q
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: project-4-doc-assistant
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Make a throwaway .env (random secrets, offline models)
+        run: |
+          sed -e "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 16)/" \
+              -e "s/^API_TOKEN=.*/API_TOKEN=ci-$(openssl rand -hex 16)/" \
+              -e "s/^EMBEDDER=.*/EMBEDDER=fake/" -e "s/^LLM=.*/LLM=fake/" \
+              .env.example > .env
+
+      - name: Build and start db, migrate, api
+        run: docker compose up -d --build --wait api
+
+      - name: Smoke test the running container
+        run: |
+          B=http://127.0.0.1:8040
+          AUTH="Authorization: Bearer $(grep ^API_TOKEN= .env | cut -d= -f2)"
+          curl -fsS $B/health
+          test "$(curl -s -o /dev/null -w '%{http_code}' $B/documents)" = 401
+          curl -fsS -H "$AUTH" -F "file=@tests/fixtures/files/guide.pdf" $B/documents
+          curl -fsS -H "$AUTH" -H 'content-type: application/json' \
+            -d '{"question":"Where are the vectors stored?"}' $B/ask | jq -e '.status == "answered"'
+          curl -fsS -H "$AUTH" "$B/documents" | jq -e '.total == 1'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X DELETE -H "$AUTH" \
+            "$B/documents/file:uploads/guide.pdf")" = 204
+          docker compose exec -T api id -u | grep -qx 10001 # not root
+          ! docker compose exec -T api touch /app/written # read-only filesystem
+
+      - name: Logs if anything failed
+        if: failure()
+        run: docker compose logs
+
+      - name: Stop
+        if: always()
+        run: docker compose down -v
