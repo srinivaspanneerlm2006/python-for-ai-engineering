@@ -1,0 +1,76 @@
+"""The CLI: list tools, call reads, and writes only after a yes."""
+
+from typing import Any
+
+import pytest
+
+from automation import cli
+from automation.expense_client import ExpenseClient
+
+
+@pytest.fixture
+def use_api(api: ExpenseClient, monkeypatch: pytest.MonkeyPatch) -> ExpenseClient:
+    monkeypatch.setattr(cli, "client", lambda settings: api)
+    return api
+
+
+def run(capsys: pytest.CaptureFixture[str], *argv: str, answer: str = "") -> tuple[int, str]:
+    code = cli.main(list(argv), ask=lambda prompt: answer)
+    captured = capsys.readouterr()
+    return code, captured.out + captured.err
+
+
+def test_tools_lists_reads_and_writes(capsys: pytest.CaptureFixture[str]) -> None:
+    code, out = run(capsys, "tools")
+    assert code == 0
+    assert "read  find_transactions(month, kind, category, text, sort, limit)" in out
+    assert "WRITE delete_transaction(id)" in out
+
+
+def test_write_needs_a_yes(use_api: Any, capsys: pytest.CaptureFixture[str]) -> None:
+    add = '{"kind": "expense", "amount": 40, "category": "transport", "note": "bus"}'
+    code, out = run(capsys, "call", "add_transaction", add, answer="n")
+    assert code == 1 and "Add expense ₹40.00 · transport" in out and "nothing changed" in out
+    code, out = run(capsys, "call", "find_transactions")
+    assert '"total": 0' in out
+    code, out = run(capsys, "call", "add_transaction", add, answer="y")
+    assert code == 0 and '"amount": "40.00"' in out
+    code, out = run(capsys, "call", "add_transaction", add, "--yes")
+    assert code == 0
+    assert '"total": 2' in run(capsys, "call", "find_transactions")[1]
+
+
+def test_refused_calls_exit_1(use_api: Any, capsys: pytest.CaptureFixture[str]) -> None:
+    code, out = run(capsys, "call", "delete_transaction", '{"id": 42}', "--yes")
+    assert code == 1 and "The Expense API refused" in out
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [("{oops", "not valid JSON"), ("[1, 2]", "must be a JSON object")],
+)
+def test_bad_json(
+    use_api: Any, capsys: pytest.CaptureFixture[str], args: str, message: str
+) -> None:
+    code, out = run(capsys, "call", "month_summary", args)
+    assert code == 2 and message in out
+
+
+def test_missing_login_settings(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("EXPENSE_API_EMAIL", "")
+    monkeypatch.delenv("EXPENSE_API_PASSWORD", raising=False)
+    code, out = run(capsys, "call", "month_summary")
+    assert code == 2 and "Set EXPENSE_API_EMAIL and EXPENSE_API_PASSWORD" in out
+
+
+def test_wrong_password_stops_with_exit_2(
+    server: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from pydantic import SecretStr
+
+    monkeypatch.setattr(cli, "client", lambda settings: ExpenseClient(
+        server, "agent@example.com", SecretStr("wrong password!!")))  # fmt: skip
+    code, out = run(capsys, "call", "month_summary")
+    assert code == 2 and "refused the agent's login" in out and "Expense API refused:" not in out
