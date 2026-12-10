@@ -34,7 +34,12 @@ def chunk_rows(sessions: sessionmaker[Session], key: str) -> list[ChunkRow]:
 def test_ingest_stores_documents_chunks_and_vectors(pg_sessions: sessionmaker[Session]) -> None:
     fake = FakeEmbedder()
     report = Ingestor(pg_sessions, fake).ingest(load_files(FILES).documents)
-    assert sorted(report.new) == ["file:guide.pdf", "file:notes/plain.txt", "file:notes/rag.md"]
+    assert sorted(report.new) == [
+        "file:guide.pdf",
+        "file:notes/plain.txt",
+        "file:notes/rag.md",
+        "file:report.pdf",
+    ]
     guide = chunk_rows(pg_sessions, "file:guide.pdf")
     assert [(c.ordinal, c.page) for c in guide] == [(0, 1), (1, 2)]
     assert len(guide[0].embedding) == 768
@@ -53,7 +58,7 @@ def test_running_again_embeds_nothing(pg_sessions: sessionmaker[Session]) -> Non
     Ingestor(pg_sessions, FakeEmbedder()).ingest(documents)
     second = FakeEmbedder()
     report = Ingestor(pg_sessions, second).ingest(documents)
-    assert len(report.unchanged) == 3 and not report.new and not report.updated
+    assert len(report.unchanged) == 4 and not report.new and not report.updated
     assert second.calls == 0  # no API call = no cost
 
 
@@ -174,14 +179,14 @@ def test_cli_ingest_and_stats(
     monkeypatch.setenv("EMBEDDER", "fake")
     assert main(["ingest", "--no-arxiv", "--files", str(FILES)]) == 0
     out = capsys.readouterr().out
-    assert "embedder: fake-bag-of-words; documents: 3" in out
+    assert "embedder: fake-bag-of-words; documents: 4" in out
     assert "skipped scan.pdf: no text layer" in out
-    assert "new 3, updated 0, unchanged 0" in out
+    assert "new 4, updated 0, unchanged 0" in out
     assert main(["ingest", "--no-arxiv", "--files", str(FILES)]) == 0
-    assert "new 0, updated 0, unchanged 3; chunks embedded: 0" in capsys.readouterr().out
+    assert "new 0, updated 0, unchanged 4; chunks embedded: 0" in capsys.readouterr().out
     assert main(["stats"]) == 0
     out = capsys.readouterr().out
-    assert "documents: 3  file=3" in out and "embedded with fake-bag-of-words: 3" in out
+    assert "documents: 4  file=4" in out and "embedded with fake-bag-of-words: 4" in out
 
 
 def test_cli_without_a_gemini_key(

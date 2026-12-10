@@ -11,7 +11,10 @@ A file that cannot be used is reported as Skipped with a reason, never silently 
 
 import json
 import logging
+import math
+import re
 import sqlite3
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -142,14 +145,54 @@ def _text_sections(path: Path) -> tuple[list[Section], str]:
     return ([Section(text)] if text else []), title
 
 
+EDGE_LINES = 3  # headers/footers live in the first/last few lines of a page
+DIGITS = re.compile(r"\d+")
+
+
+def drop_repeated_lines(pages: list[str]) -> list[str]:
+    """Remove running headers and footers: lines near the top or bottom of a page that
+    repeat on at least half of the pages ("Annual Report 2026", "Page 3 of 24").
+
+    Numbers are ignored when comparing ("Page 3" == "Page 7"). Only for documents with
+    3+ pages; a line in the middle of a page is never removed. Why: a header repeated on
+    every page makes every chunk look alike to search, and adds noise to every quote.
+    """
+    if len(pages) < 3:
+        return pages
+    lines = [page.splitlines() for page in pages]
+    seen: Counter[str] = Counter()
+    for page_lines in lines:
+        seen.update({_shape(page_lines[i]) for i in _edges(page_lines) if page_lines[i].strip()})
+    needed = max(3, math.ceil(len(pages) / 2))
+    repeated = {shape for shape, count in seen.items() if count >= needed}
+    cleaned = []
+    for page_lines in lines:
+        edges = _edges(page_lines)
+        kept = [line for i, line in enumerate(page_lines)
+                if not (i in edges and _shape(line) in repeated)]  # fmt: skip
+        cleaned.append("\n".join(kept))
+    return cleaned
+
+
+def _edges(page_lines: list[str]) -> set[int]:
+    """Line numbers at the top and bottom of a page. A short page gets fewer (at most a
+    third of its lines at each end), so its body can never count as header or footer."""
+    n = min(EDGE_LINES, len(page_lines) // 3)
+    return set(range(n)) | set(range(len(page_lines) - n, len(page_lines)))
+
+
+def _shape(line: str) -> str:
+    return DIGITS.sub("#", " ".join(line.split()).lower())
+
+
 def _pdf_sections(path: Path) -> tuple[list[Section], str]:
     """One Section per page that has text, so chunks can cite their page."""
     try:
         reader = PdfReader(path)
         if reader.is_encrypted:
             raise UnusableFile("encrypted PDF (password protected)")
-        pages = [(number, clean_text(page.extract_text() or ""))
-                 for number, page in enumerate(reader.pages, start=1)]  # fmt: skip
+        raw_pages = drop_repeated_lines([page.extract_text() or "" for page in reader.pages])
+        pages = [(number, clean_text(raw)) for number, raw in enumerate(raw_pages, start=1)]
         title = (reader.metadata.title if reader.metadata else None) or ""
     except PdfReadError as error:
         raise UnusableFile(f"broken PDF ({error})") from error

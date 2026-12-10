@@ -19,7 +19,10 @@ documents ─▶ clean ─▶ chunks ─▶ embeddings ─▶ pgvector
 - **M2 Embeddings + pgvector ✅**: PostgreSQL 18 + pgvector in Docker, Alembic schema
   (`vector(768)`, HNSW cosine index), Gemini `gemini-embedding-2` embedder plus an offline
   fake one, `ingest` that only re-embeds what changed (content hash + model name)
-- M3 retrieval · M4 answers with citations · M5 API · M6 ship
+- **M3 Retrieval ✅**: vector search (HNSW), keyword search (PostgreSQL full-text, title
+  weighted higher), hybrid with Reciprocal Rank Fusion, filters, PDF header/footer removal,
+  and `eval`: recall@k and MRR on 28 labelled questions
+- M4 answers with citations · M5 API · M6 ship
 
 ## Run
 Needs [uv](https://docs.astral.sh/uv/) and Docker. `inspect` needs neither a key nor a database.
@@ -31,6 +34,8 @@ uv run alembic upgrade head    # tables + vector extension
 uv run doc-assistant ingest    # embed + store (run it again: only changes are embedded)
 uv run doc-assistant stats     # what is stored, and with which embedding model
 EMBEDDER=fake uv run doc-assistant ingest   # offline, free, no key (word-overlap vectors)
+uv run doc-assistant search "lie detection from speech" --k 5 [--mode vector|keyword|hybrid]
+uv run doc-assistant eval --misses          # which search mode finds the right papers?
 uv run doc-assistant inspect                            # Project 2's arXiv papers
 uv run doc-assistant inspect --files ~/Documents/notes  # plus your own files
 uv run doc-assistant inspect --no-arxiv --files ~/notes --show 3   # print the first chunks
@@ -44,17 +49,40 @@ Gemini embeddings: every chunk is sent as `title: <title> | text: <chunk>`, each
 documents. Changing `EMBEDDING_MODEL` re-embeds everything, because vectors from different
 models cannot be compared.
 
+## Search, and how we know it works
+| mode | how | good at | weak at |
+|---|---|---|---|
+| `vector` | cosine distance of embeddings (HNSW index) | paraphrases, synonyms | exact names, codes, acronyms |
+| `keyword` | PostgreSQL full-text: stemmed words, OR, title weight A | exact terms | synonyms ("heart" vs "cardiology") |
+| `hybrid` (default) | Reciprocal Rank Fusion: Σ 1/(60 + rank) | both | — |
+
+`eval/arxiv_questions.jsonl`: 28 questions about Project 2's papers, each with the paper(s)
+that answer it. Result so far, with the **offline fake embedder** (no Gemini key yet):
+
+| mode | recall@5 | MRR |
+|---|---|---|
+| vector (fake) | 75% | 0.59 |
+| keyword | 96% | 0.88 |
+| hybrid (fake) | 93% | 0.80 |
+
+Bag-of-words "vectors" pull hybrid below keyword alone; this must be measured again with
+Gemini embeddings before choosing the default. The questions were written after reading the
+abstracts, so they share words with them: a sanity check, not a neutral benchmark.
+
 ## Design
 ```
 documents.py   Document -> Section (one per PDF page) -> Chunk; Skipped(path, reason)
 loaders.py     load_arxiv(db)  read-only SQLite      load_files(folder)  .pdf .md .txt
+               PDF running headers/footers removed (repeat at top/bottom of >= half the pages)
 cleaning.py    NFKC, control characters, hyphenated line ends, paragraphs
 chunking.py    paragraphs -> sentences -> words, max 1200 chars, 200 chars overlap
 embeddings.py  Embedder protocol: GeminiEmbedder (google-genai), FakeEmbedder (offline)
 db.py          documents ─< chunks (vector(768), HNSW cosine index), migrations/ (Alembic)
 ingest.py      new / updated / unchanged per document, one transaction each
+retrieval.py   vector / keyword / hybrid (RRF) search with filters
+evaluation.py  recall@k and MRR over eval/arxiv_questions.jsonl
 config.py      Settings from .env (SecretStr for the password and the API key)
-cli.py         doc-assistant inspect | ingest | stats
+cli.py         doc-assistant inspect | ingest | stats | search | eval
 ```
 
 ## Quality checks

@@ -4,6 +4,10 @@
        │                                                   decide whether to re-embed
        └─< chunks  one row per Chunk, ON DELETE CASCADE    text, page, embedding vector(768)
 
+chunks.search is a tsvector for KEYWORD search (M3): the chunk's words, stemmed
+("embeddings" -> "embed"), with the document title weighted higher (A) than the text (B).
+GIN index on it = an inverted index: word -> the chunks that contain it.
+
 HNSW index on chunks.embedding with cosine distance:
   without it, a search compares the question with EVERY chunk (exact, slow at millions);
   HNSW is a graph of "nearby" vectors that finds the closest ones in a few hops
@@ -24,10 +28,12 @@ from sqlalchemy import (
     UniqueConstraint,
     create_engine,
     func,
+    literal_column,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.engine import URL, Engine
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm import DeclarativeBase, Mapped, deferred, mapped_column, relationship
+from sqlalchemy.sql.elements import ColumnElement
 
 from doc_assistant.config import EMBEDDING_DIM
 
@@ -68,6 +74,8 @@ class ChunkRow(Base):
     page: Mapped[int | None]
     text: Mapped[str] = mapped_column(Text)
     embedding: Mapped[list[float]] = mapped_column(Vector(EMBEDDING_DIM))
+    # deferred: never loaded unless asked for; only the database uses it.
+    search: Mapped[Any] = deferred(mapped_column(TSVECTOR, nullable=False))
 
     document: Mapped[DocumentRow] = relationship(back_populates="chunks")
 
@@ -76,6 +84,7 @@ class ChunkRow(Base):
         CheckConstraint("ordinal >= 0", name="ordinal_not_negative"),
         CheckConstraint("page IS NULL OR page >= 1", name="page_positive"),
         CheckConstraint("length(text) > 0", name="text_not_empty"),
+        Index("ix_chunks_search_gin", "search", postgresql_using="gin"),
         Index(
             "ix_chunks_embedding_hnsw",
             "embedding",
@@ -83,6 +92,18 @@ class ChunkRow(Base):
             postgresql_with={"m": 16, "ef_construction": 64},
             postgresql_ops={"embedding": "vector_cosine_ops"},
         ),
+    )
+
+
+# Text search configuration: English stemming + stop words ("the", "and" are ignored).
+# Written as SQL, not a bound parameter: to_tsvector() needs the type regconfig.
+ENGLISH: ColumnElement[Any] = literal_column("'english'::regconfig")
+
+
+def search_vector(title: str, text: str) -> ColumnElement[Any]:
+    """SQL that builds chunks.search: title words weigh more (A) than text words (B)."""
+    return func.setweight(func.to_tsvector(ENGLISH, title), literal_column("'A'")).op("||")(
+        func.setweight(func.to_tsvector(ENGLISH, text), literal_column("'B'"))
     )
 
 

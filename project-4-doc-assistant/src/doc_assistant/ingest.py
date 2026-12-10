@@ -21,7 +21,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from doc_assistant.chunking import ChunkSettings, chunk_document
-from doc_assistant.db import ChunkRow, DocumentRow
+from doc_assistant.db import ChunkRow, DocumentRow, search_vector
 from doc_assistant.documents import Document
 from doc_assistant.embeddings import DocumentText, Embedder
 
@@ -105,8 +105,13 @@ class Ingestor:
             session.execute(delete(ChunkRow).where(ChunkRow.document_id == row.id))
             session.add_all(
                 ChunkRow(
-                    document_id=row.id, ordinal=c.ordinal, page=c.page, text=c.text, embedding=v
-                )  # fmt: skip
+                    document_id=row.id,
+                    ordinal=c.ordinal,
+                    page=c.page,
+                    text=c.text,
+                    embedding=v,
+                    search=search_vector(document.title, c.text),  # keyword index (M3)
+                )
                 for c, v in zip(chunks, vectors, strict=True)
             )
         return outcome, len(chunks)

@@ -3,6 +3,8 @@
     doc-assistant inspect [--files DIR] [--no-arxiv] [--show N]   load + chunk only (M1)
     doc-assistant ingest  [--files DIR] [--no-arxiv]              embed + store in pgvector (M2)
     doc-assistant stats                                           what the database holds
+    doc-assistant search "question" [--mode hybrid|vector|keyword] [--k 5] [--source arxiv]
+    doc-assistant eval [--k 5]       recall@k and MRR of each search mode (M3)
 
 `inspect` needs no network and no database: it shows exactly what `ingest` would embed,
 and what was skipped and why. `ingest` is safe to repeat: unchanged documents are skipped
@@ -13,21 +15,27 @@ import argparse
 import logging
 import sys
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from google import genai
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 
 from doc_assistant.chunking import ChunkSettings, chunk_document
 from doc_assistant.config import Settings
 from doc_assistant.db import make_engine
 from doc_assistant.documents import Chunk
 from doc_assistant.embeddings import Embedder, EmbeddingError, FakeEmbedder, GeminiEmbedder
+from doc_assistant.evaluation import evaluate, load_questions
 from doc_assistant.ingest import Ingestor, Outcome, stats
 from doc_assistant.loaders import LoadResult, load_arxiv, load_files
+from doc_assistant.retrieval import MODES, Filters, Hit, Retriever
 
-DEFAULT_ARXIV_DB = Path(__file__).resolve().parents[3] / "project-2-web-scraper/data/scraper.db"
+PROJECT = Path(__file__).resolve().parents[2]
+DEFAULT_ARXIV_DB = PROJECT.parent / "project-2-web-scraper/data/scraper.db"
+DEFAULT_QUESTIONS = PROJECT / "eval/arxiv_questions.jsonl"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -44,6 +52,17 @@ def build_parser() -> argparse.ArgumentParser:
     add_source_arguments(ingest)
 
     commands.add_parser("stats", help="documents and chunks in the database")
+
+    search = commands.add_parser("search", help="find the chunks that best match a question")
+    search.add_argument("question")
+    search.add_argument("--mode", choices=MODES, default="hybrid")
+    search.add_argument("--k", type=int, default=5)
+    search.add_argument("--source", choices=["arxiv", "file"])
+
+    evaluation = commands.add_parser("eval", help="recall@k and MRR of each search mode")
+    evaluation.add_argument("--questions", type=Path, default=DEFAULT_QUESTIONS)
+    evaluation.add_argument("--k", type=int, default=5)
+    evaluation.add_argument("--misses", action="store_true", help="list the missed questions")
     return parser
 
 
@@ -62,6 +81,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "stats":
             return show_stats(Settings())
+        if args.command == "search":
+            return search(args, Settings())
+        if args.command == "eval":
+            return run_eval(args, Settings())
         chunking = ChunkSettings(args.max_chars, args.overlap)
         result = load(args)
         if args.command == "inspect":
@@ -123,6 +146,51 @@ def build_embedder(settings: Settings) -> Embedder:
         )
     client = genai.Client(api_key=settings.gemini_api_key.get_secret_value())
     return GeminiEmbedder(client, settings.embedding_model, settings.embed_batch_size)
+
+
+@contextmanager
+def database(settings: Settings) -> Iterator[sessionmaker[Session]]:
+    engine = make_engine(settings.database_url())
+    try:
+        yield sessionmaker(engine, expire_on_commit=False)
+    finally:
+        engine.dispose()
+
+
+def search(args: argparse.Namespace, settings: Settings) -> int:
+    embedder = build_embedder(settings)
+    with database(settings) as sessions:
+        hits = Retriever(sessions, embedder).search(
+            args.question, args.k, args.mode, Filters(source=args.source)
+        )
+    print(f"{args.mode} search with {embedder.model}: {len(hits)} chunks")
+    for number, hit in enumerate(hits, start=1):
+        print(show_hit(number, hit))
+    return 0
+
+
+def show_hit(number: int, hit: Hit) -> str:
+    where = f", page {hit.page}" if hit.page else ""
+    ranks = " ".join(f"{name}#{rank}" for name, rank in hit.ranks.items())
+    preview = hit.text if len(hit.text) <= 240 else hit.text[:237] + "..."
+    return (f"\n[{number}] {hit.title}  ({hit.document_key}{where})\n"
+            f"    score {hit.score:.4f}  {ranks}\n    {preview}")  # fmt: skip
+
+
+def run_eval(args: argparse.Namespace, settings: Settings) -> int:
+    questions = load_questions(args.questions)
+    embedder = build_embedder(settings)
+    with database(settings) as sessions:
+        scores = evaluate(Retriever(sessions, embedder), questions, args.k)
+    print(f"{len(questions)} questions, embedder {embedder.model}, top {args.k} documents")
+    print(f"{'mode':<8} {'recall@' + str(args.k):>9} {'MRR':>6}")
+    for result in scores:
+        print(f"{result.mode:<8} {result.recall:>9.0%} {result.mrr:>6.2f}")
+    if args.misses:
+        for result in scores:
+            for question in result.misses:
+                print(f"  {result.mode} missed: {question}")
+    return 0
 
 
 def show_stats(settings: Settings) -> int:

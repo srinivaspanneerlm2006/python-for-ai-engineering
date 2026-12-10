@@ -1,0 +1,28 @@
+{"question": "Has reading numbers aloud as words been solved by the latest AI models?", "relevant": ["arxiv:2610.24894"]}
+{"question": "detecting hateful memes in Arabic using both the image and the text", "relevant": ["arxiv:2610.26972"]}
+{"question": "benchmark that measures how often LLMs state false facts", "relevant": ["arxiv:2610.27034"]}
+{"question": "satire detection in Romanian code-switched sentences", "relevant": ["arxiv:2610.29907"]}
+{"question": "checking whether politicians keep their election promises", "relevant": ["arxiv:2610.32150"]}
+{"question": "finding exactly which spans of an answer are hallucinated, trained with reinforcement learning", "relevant": ["arxiv:2610.32212"]}
+{"question": "a tool that spots propaganda in news articles", "relevant": ["arxiv:2610.33464"]}
+{"question": "teaching an Arabic model to call functions that follow a schema", "relevant": ["arxiv:2610.37995"]}
+{"question": "summarizing English documents into Marathi", "relevant": ["arxiv:2610.38267"]}
+{"question": "Do translated versions of MMLU measure the same thing as benchmarks written natively?", "relevant": ["arxiv:2610.38788", "arxiv:2611.31255"]}
+{"question": "question answering over Indian intellectual property law", "relevant": ["arxiv:2610.40518"]}
+{"question": "predicting how difficult a text is for language learners (CEFR levels)", "relevant": ["arxiv:2610.41553"]}
+{"question": "making long-context decoding cheaper by choosing which cached keys and values to attend to", "relevant": ["arxiv:2611.01715"]}
+{"question": "testing sentiment classifiers by changing the input and checking the prediction stays consistent", "relevant": ["arxiv:2611.02248"]}
+{"question": "small language models for heart-disease clinical notes in several languages", "relevant": ["arxiv:2611.07940", "arxiv:2611.09296"]}
+{"question": "creating realistic fake patient notes so research does not expose real patients", "relevant": ["arxiv:2611.10789"]}
+{"question": "generating court judgments in Chinese", "relevant": ["arxiv:2611.15639"]}
+{"question": "turning a written description of a business process into a BPMN diagram", "relevant": ["arxiv:2611.18157"]}
+{"question": "why do language models invent authors for academic papers?", "relevant": ["arxiv:2611.23530"]}
+{"question": "text-to-SQL and pandas code generation benchmark with user personas", "relevant": ["arxiv:2611.28542"]}
+{"question": "deciding whether an Arabic text is for or against a target never seen in training", "relevant": ["arxiv:2611.28860"]}
+{"question": "secretly poisoning the training data of Hindi transformer models", "relevant": ["arxiv:2611.37357"]}
+{"question": "a deterministic rule-based NLP engine with a C interface instead of large language models", "relevant": ["arxiv:2611.40042"]}
+{"question": "measuring how low-resource a language really is", "relevant": ["arxiv:2611.41563"]}
+{"question": "language model embeddings in hyperbolic space instead of Euclidean space", "relevant": ["arxiv:2612.13362"]}
+{"question": "who translated old Buddhist scriptures into Chinese, and when", "relevant": ["arxiv:2612.12664"]}
+{"question": "datasets for detecting lies from what people say", "relevant": ["arxiv:2611.12196"]}
+{"question": "mapping influential people in the art world from Twitter posts", "relevant": ["arxiv:2611.02657"]}

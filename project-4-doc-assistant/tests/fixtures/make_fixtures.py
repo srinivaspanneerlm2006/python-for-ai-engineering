@@ -31,7 +31,34 @@ def text_pdf(path: Path) -> None:
     canvas.save()
 
 
+def report_pdf(path: Path) -> None:
+    """4 pages with a running header and footer, which the loader must remove."""
+    canvas = Canvas(str(path), pagesize=A4, invariant=True)
+    bodies = [
+        ["Revenue grew in the northern region.", "Costs stayed flat.", "Hiring slowed."],
+        [
+            "The new warehouse opened in March.",
+            "ACME Quarterly Report - Confidential means",
+            "internal only.",
+            "Delivery times fell.",
+        ],  # header text once, mid-page: kept
+        ["Customer surveys improved.", "Support tickets halved.", "Churn was stable."],
+        ["Next quarter focuses on exports.", "Two products launch.", "Budgets are set."],
+    ]
+    for number, body in enumerate(bodies, start=1):
+        canvas.drawString(72, 800, "ACME Quarterly Report - Confidential")
+        y = 760
+        for line in body:
+            canvas.drawString(72, y, line)
+            y -= 16
+        canvas.drawString(72, 60, f"Page {number} of 4")
+        canvas.showPage()
+    canvas.save()
+
+
 def blank_pdf(path: Path, password: str | None = None) -> None:
+    if password and path.exists():
+        return  # encryption adds random ids: rebuilding would change a committed file
     writer = PdfWriter()
     writer.add_blank_page(width=595, height=842)  # no text at all, like a scanned image
     if password:
@@ -44,6 +71,7 @@ def main() -> None:
     (FILES / "notes").mkdir(parents=True, exist_ok=True)
     (FILES / ".hidden").mkdir(exist_ok=True)
     text_pdf(FILES / "guide.pdf")
+    report_pdf(FILES / "report.pdf")
     blank_pdf(FILES / "scan.pdf")
     blank_pdf(FILES / "locked.pdf", password="secret")
     (FILES / "notes/rag.md").write_text(

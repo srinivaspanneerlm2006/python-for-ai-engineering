@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from doc_assistant.cli import main
-from doc_assistant.loaders import load_arxiv, load_files
+from doc_assistant.loaders import drop_repeated_lines, load_arxiv, load_files
 
 FILES = Path(__file__).parent / "fixtures" / "files"
 PAPER = {
@@ -62,7 +62,12 @@ def test_missing_arxiv_database(tmp_path: Path) -> None:
 def test_files_load_with_pages_titles_and_reasons() -> None:
     result = load_files(FILES)
     by_key = {d.key: d for d in result.documents}
-    assert sorted(by_key) == ["file:guide.pdf", "file:notes/plain.txt", "file:notes/rag.md"]
+    assert sorted(by_key) == [
+        "file:guide.pdf",
+        "file:notes/plain.txt",
+        "file:notes/rag.md",
+        "file:report.pdf",
+    ]
 
     guide = by_key["file:guide.pdf"]
     assert guide.title == "RAG Field Guide"  # from the PDF's metadata
@@ -103,7 +108,7 @@ def test_cli_inspect(arxiv_db: Path, capsys: pytest.CaptureFixture[str]) -> None
     code = main(["inspect", "--arxiv-db", str(arxiv_db), "--files", str(FILES), "--show", "1"])
     out = capsys.readouterr().out
     assert code == 0
-    assert "documents: 4  arxiv=1  file=3" in out
+    assert "documents: 5  arxiv=1  file=4" in out
     assert "skipped:   5" in out and "scan.pdf: no text layer" in out
     assert "--- arxiv:2610.00001 #0" in out
 
@@ -112,3 +117,27 @@ def test_cli_reports_bad_input(tmp_path: Path, capsys: pytest.CaptureFixture[str
     assert main(["inspect", "--arxiv-db", str(tmp_path / "x.db")]) == 2
     assert "error: Project 2 database not found" in capsys.readouterr().err
     assert main(["inspect", "--no-arxiv", "--files", str(FILES), "--overlap", "900"]) == 2
+
+
+def test_running_headers_and_footers_are_removed() -> None:
+    report = {d.key: d for d in load_files(FILES).documents}["file:report.pdf"]
+    texts = [s.text for s in report.sections]
+    assert [s.page for s in report.sections] == [1, 2, 3, 4]
+    assert texts[0] == "Revenue grew in the northern region. Costs stayed flat. Hiring slowed."
+    assert not any("Page" in t for t in texts)  # "Page 1 of 4" ... "Page 4 of 4"
+    # The same words INSIDE a page body are kept: only top/bottom lines are candidates.
+    assert "ACME Quarterly Report - Confidential means internal only." in texts[1]
+
+
+@pytest.mark.parametrize(
+    ("pages", "expected"),
+    [
+        (["Head\nbody one\nFoot 1", "Head\nbody two\nFoot 2"], None),  # < 3 pages: untouched
+        (["H\na\nb\nc\nF 1", "H\nd\ne\nf\nF 2", "H\ng\nh\ni\nF 3"],
+         ["a\nb\nc", "d\ne\nf", "g\nh\ni"]),
+        # A short page: the body (lines that differ only in numbers) is never an "edge".
+        (["Item 1", "Item 2", "Item 3"], None),
+    ],
+)  # fmt: skip
+def test_drop_repeated_lines(pages: list[str], expected: list[str] | None) -> None:
+    assert drop_repeated_lines(pages) == (pages if expected is None else expected)
