@@ -4,8 +4,8 @@
 
 Project 3 of my [*Python for AI Engineering*](../README.md) roadmap: the Project 1
 Expense Tracker domain as a REST API, built with FastAPI and PostgreSQL (in Docker).
-Each user logs in and sees only their own data. Later milestones add quality work
-and deployment.
+Each user logs in and sees only their own data. Ships as a Docker image: one
+`docker compose up` starts the database, applies the migrations and runs the API.
 
 ## Status
 - **M1 FastAPI basics ✅**: CRUD for transactions, Pydantic request/response schemas,
@@ -18,14 +18,35 @@ and deployment.
   flow), every transaction and budget belongs to one user, others get 404
 - **M5 Quality ✅**: request ids + one log line per request (text or JSON, no secrets),
   CORS for named front-ends, GitHub Actions CI with a real PostgreSQL, faster tests
-- M6: shipping
+- **M6 Ship ✅**: Docker image (multi-stage, non-root, health check), compose runs
+  db -> migrate -> api, CI builds the image and smoke-tests the running stack
 
-## Run
+## Run it with Docker (no Python needed)
+```
+cp .env.example .env          # then set your own POSTGRES_PASSWORD and JWT_SECRET in .env
+docker compose up -d --build  # db (healthy) -> migrate (alembic upgrade head) -> api
+docker compose ps             # api "healthy", migrate "Exited (0)"
+```
+Open **http://127.0.0.1:8080/docs**. Logs: `docker compose logs -f api` (JSON, one line
+per request). After changing the code, run the same `up -d --build` again.
+
+| Service | What it does |
+|---|---|
+| `db` | PostgreSQL 18, data in the `pgdata` volume, only on 127.0.0.1:5434 |
+| `migrate` | runs `alembic upgrade head` once and exits; the api waits for it to succeed |
+| `api` | the image from `Dockerfile`, on 127.0.0.1:8080; non-root, read-only filesystem |
+
+The image (`Dockerfile`) has two stages: `build` installs the exact `uv.lock` versions
+with uv; `runtime` copies only the finished virtual environment and the migrations.
+No uv, no source tree, no tests and no `.env` inside; secrets arrive as environment
+variables at run time. Docker checks `/health` every 15 s.
+
+## Run it for development
 Needs [uv](https://docs.astral.sh/uv/) and Docker.
 ```
 uv sync
 cp .env.example .env          # then set your own POSTGRES_PASSWORD and JWT_SECRET in .env
-docker compose up -d          # PostgreSQL on 127.0.0.1:5434, data in a Docker volume
+docker compose up -d db       # only PostgreSQL, on 127.0.0.1:5434, data in a Docker volume
 uv run alembic upgrade head   # create / update the tables
 uv run fastapi dev            # http://127.0.0.1:8000  (auto-reload while coding)
 ```
@@ -54,6 +75,26 @@ docker compose stop                                    # stop; data kept
 docker compose down -v                                 # remove container AND data (careful)
 uv run alembic current / history                       # which migration is applied
 ```
+
+Backups (the volume is NOT a backup: `down -v` or a broken disk loses it):
+```
+docker compose exec -T db pg_dump -U expense -d expense -Fc > expense-$(date +%F).dump
+docker compose exec -T db pg_restore -U expense -d expense --clean --if-exists < expense-2026-12-10.dump
+```
+Keep dump files outside this folder (they hold everyone's data and password hashes), and
+try a restore now and then: a backup nobody has restored is only a hope.
+
+## Before putting it on the internet
+This project runs on `127.0.0.1` only. On a real server, also:
+- **HTTPS**: put a reverse proxy (Caddy, nginx, Traefik) in front. Without it, passwords
+  and tokens cross the network in plain text. Then start uvicorn with
+  `--proxy-headers --forwarded-allow-ips=<proxy address>` so it trusts only that proxy.
+- **Secrets** from the host's secret store, not a copied `.env`; a new `JWT_SECRET` logs
+  everyone out (rotate it if it ever leaks).
+- **Login rate limiting** (at the proxy): Argon2 makes each guess slow, not impossible.
+- **More processes** for more traffic: several api containers behind the proxy, or
+  `uvicorn --workers N`. Each process has its own database connection pool.
+- Scheduled `pg_dump` backups, kept somewhere else, and log collection (`LOG_FORMAT=json`).
 
 ## Endpoints
 | Method | URL | Success |
@@ -114,6 +155,7 @@ config.py          Settings from environment / .env (password is a SecretStr)
 schemas.py         Pydantic: TransactionCreate / Update / Out   domain.py  kinds, categories, paise
 main.py            create_app(): storage, services, error handlers, middleware, CORS
 app.py             the server's app: reads .env, sets up logging
+Dockerfile, compose.yaml, .dockerignore    the image and the db -> migrate -> api stack
 logging_config.py  text / JSON log lines with the request id;  api/middleware.py  request log
 ```
 ## Logs, request ids, CORS
@@ -130,7 +172,9 @@ Browser front-ends on other origins must be listed: `CORS_ORIGINS=http://localho
 `.github/workflows/expense-api.yml` runs on every push / pull request touching this project:
 `uv sync --locked`, ruff, mypy, `alembic upgrade head` + `alembic check` (models and
 migrations agree), and all tests against a real PostgreSQL 18 service. `REQUIRE_POSTGRES=1`
-makes a missing database fail the build instead of skipping those tests.
+makes a missing database fail the build instead of skipping those tests. A second job
+builds the Docker image, starts the whole compose stack and calls the real API
+(health, register, log in, add a transaction, 401 without a token, not running as root).
 
 Secrets: `.env` is git-ignored; only `.env.example` (no real password) is in the repository.
 `JWT_SECRET` signs every token: anyone who has it can log in as anyone, so it is long,

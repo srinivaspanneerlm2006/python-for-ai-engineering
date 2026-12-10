@@ -72,3 +72,45 @@ jobs:
 
       - name: Tests (memory AND PostgreSQL)
         run: uv run pytest -q
+
+  image:
+    # The shipped thing is the Docker image, so build it and run the whole compose stack
+    # (db -> migrate -> api) exactly like a user would, then call the real API.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: project-3-expense-api
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Make a throwaway .env from the example
+        run: |
+          sed -e "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 16)/" \
+              -e "s/^JWT_SECRET=.*/JWT_SECRET=$(openssl rand -hex 32)/" \
+              .env.example > .env
+
+      - name: Build and start db, migrate, api
+        run: docker compose up -d --build --wait api
+
+      - name: Smoke test the running container
+        run: |
+          B=http://127.0.0.1:${API_PORT:-8080}
+          curl -fsS $B/health
+          curl -fsS -X POST $B/auth/register -H 'content-type: application/json' \
+            -d '{"email":"ci@example.com","password":"ci smoke passphrase"}'
+          TOKEN=$(curl -fsS -X POST $B/auth/token \
+            -d 'username=ci@example.com&password=ci smoke passphrase' | jq -r .access_token)
+          curl -fsS -X POST $B/transactions -H "Authorization: Bearer $TOKEN" \
+            -H 'content-type: application/json' \
+            -d '{"kind":"expense","amount":"15.50","category":"food"}'
+          test "$(curl -s -o /dev/null -w '%{http_code}' $B/transactions)" = 401
+          docker compose exec -T api id -u | grep -qx 10001 # not root
+
+      - name: Logs if anything failed
+        if: failure()
+        run: docker compose logs
+
+      - name: Stop
+        if: always()
+        run: docker compose down -v

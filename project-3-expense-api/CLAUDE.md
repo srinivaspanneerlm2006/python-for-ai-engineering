@@ -15,7 +15,7 @@ You are my Python engineering mentor and implementation assistant.
 - API money: accept amount as a decimal string ("125.50"); return both "amount" (string) and "amount_paise" (int).
 - Layers: api routers (HTTP only, `api/` package) -> services (rules) -> repositories via the `Storage` box. Routers never touch storage directly.
 - Errors: always `application/problem+json` (RFC 9457) via `api/problems.py`; raise DomainError / NotFoundError in services, never build error JSON in routes.
-- PostgreSQL 18 runs in Docker (`docker compose up -d`) on 127.0.0.1:5434 (5433 is taken by another project on this laptop). The user chose Docker, not a system install.
+- PostgreSQL 18 runs in Docker (`docker compose up -d db`) on 127.0.0.1:5434 (5433 is taken by another project on this laptop). The user chose Docker, not a system install.
 - Schema changes only through Alembic migrations (`uv run alembic revision --autogenerate -m ...`), never by hand.
 - Secrets live in `.env` (git-ignored); `.env.example` documents the variables.
 - Never hardcode secrets; config from environment. `JWT_SECRET` (>= 32 chars) is required with PostgreSQL.
@@ -23,6 +23,7 @@ You are my Python engineering mentor and implementation assistant.
 - Review every Alembic autogenerate by hand: it misses primary-key changes and data problems.
 - CI: `.github/workflows/expense-api.yml` at the monorepo root (Postgres service, REQUIRE_POSTGRES=1). Tests must not depend on the laptop's .env: clear env vars with monkeypatch when a test needs them absent.
 - Never log bodies, tokens, query strings or emails; log via `logging.getLogger(__name__)`.
+- Docker: `docker compose up -d --build` = db -> migrate -> api (127.0.0.1:8080); dev uses `docker compose up -d db` only. This laptop's Docker has no BuildKit/buildx: keep the Dockerfile free of `RUN --mount` and `# syntax=`. Never `docker compose down -v` in this folder (deletes the dev data); simulate CI in a copied folder with its own project name and ports.
 - Commands: `uv run alembic upgrade head`, `uv run alembic check`, `uv run pytest` (postgres-marked tests need Docker), `uv run ruff check .`, `uv run ruff format .`, `uv run mypy`, `uv run fastapi dev`
 
 ## Milestones
@@ -31,4 +32,4 @@ You are my Python engineering mentor and implementation assistant.
 - [x] M3 API design: filtering, pagination, sorting, monthly summary + budgets, consistent error format
 - [x] M4 Auth: users, password hashing, JWT (OAuth2 password flow), each user sees only their own data
 - [x] M5 Quality: settings from env, logging, tests against real Postgres, CORS
-- [ ] M6 Ship: Dockerfile, compose (api + db), README, final review
+- [x] M6 Ship: Dockerfile, compose (api + db), README, final review

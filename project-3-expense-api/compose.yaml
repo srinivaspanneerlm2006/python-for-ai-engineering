@@ -1,5 +1,8 @@
-# PostgreSQL for local development:  docker compose up -d
+# The whole app:            docker compose up -d --build      -> http://127.0.0.1:8080/docs
+# Only the database (dev):  docker compose up -d db           (then: uv run fastapi dev)
 # Values come from .env (git-ignored). Copy .env.example to .env first.
+#
+# Start order (depends_on):  db healthy  ->  migrate finishes OK  ->  api starts
 services:
   db:
     image: postgres:18
@@ -20,6 +23,39 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+    restart: unless-stopped
+
+  # One-shot job: bring the schema up to date, then exit. The api waits for it, so the
+  # app never runs against an old schema. Running it again changes nothing (already at head).
+  migrate:
+    build: .
+    image: expense-api:local
+    command: ["alembic", "upgrade", "head"]
+    env_file: .env
+    environment: &in-docker
+      # Inside Docker's network the database is the service "db" on its own port 5432,
+      # not 127.0.0.1:5434 like on the laptop. These override the .env values.
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      EXPENSE_API_STORAGE: postgres
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    image: expense-api:local
+    env_file: .env
+    environment: *in-docker
+    ports:
+      # 8080 on the laptop, so it does not clash with `fastapi dev` on 8000.
+      - "127.0.0.1:${API_PORT:-8080}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    read_only: true # the app writes nothing to disk, so nobody else can either
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
 
 volumes:

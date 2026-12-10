@@ -96,7 +96,7 @@ def create_app(
         yield  # the server runs here
         cleanup()  # on shutdown: close pooled database connections
 
-    app = FastAPI(title="Expense API", version="0.5.0", description=DESCRIPTION, lifespan=lifespan)
+    app = FastAPI(title="Expense API", version="1.0.0", description=DESCRIPTION, lifespan=lifespan)
     app.state.services = build_services(storage, settings, password_hasher)
     for module in (system, auth, transactions, budgets, reports):
         app.include_router(module.router)

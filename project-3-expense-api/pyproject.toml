@@ -1,6 +1,6 @@
 [project]
 name = "expense-api"
-version = "0.1.0"
+version = "1.0.0"
 description = "Expense tracker REST API: FastAPI, PostgreSQL, auth (Project 3)"
 readme = "README.md"
 authors = [
