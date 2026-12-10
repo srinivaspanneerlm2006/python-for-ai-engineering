@@ -169,3 +169,21 @@ def test_cli_search_and_eval(
     out = capsys.readouterr().out
     assert "1 questions, embedder fake-bag-of-words, top 1 documents" in out
     assert "keyword       100%   1.00" in out
+
+
+@pytest.mark.postgres
+def test_cli_ask_end_to_end_offline(
+    retriever: Retriever, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("POSTGRES_DB", scratch_database(Settings()))
+    monkeypatch.setenv("EMBEDDER", "fake")
+    monkeypatch.setenv("LLM", "fake")
+    assert main(["ask", "hyperbolic embedding layers", "--no-stream"]) == 0
+    out = capsys.readouterr().out
+    assert "Embedding layers in hyperbolic space instead of Euclidean space. [1]" in out
+    assert "[1] Hyperbolic embeddings  arxiv:3" in out
+    assert "(answered; fake-extractive;" in out
+    monkeypatch.setenv("LLM", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    assert main(["ask", "anything"]) == 2
+    assert "LLM=fake" in capsys.readouterr().err

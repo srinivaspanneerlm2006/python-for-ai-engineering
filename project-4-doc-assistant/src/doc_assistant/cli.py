@@ -5,6 +5,7 @@
     doc-assistant stats                                           what the database holds
     doc-assistant search "question" [--mode hybrid|vector|keyword] [--k 5] [--source arxiv]
     doc-assistant eval [--k 5]       recall@k and MRR of each search mode (M3)
+    doc-assistant ask "question" [--source arxiv] [--no-stream]   answer with sources (M4)
 
 `inspect` needs no network and no database: it shows exactly what `ingest` would embed,
 and what was skipped and why. `ingest` is safe to repeat: unchanged documents are skipped
@@ -23,6 +24,7 @@ from google import genai
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
+from doc_assistant.answer import Answer, Assistant
 from doc_assistant.chunking import ChunkSettings, chunk_document
 from doc_assistant.config import Settings
 from doc_assistant.db import make_engine
@@ -30,6 +32,7 @@ from doc_assistant.documents import Chunk
 from doc_assistant.embeddings import Embedder, EmbeddingError, FakeEmbedder, GeminiEmbedder
 from doc_assistant.evaluation import evaluate, load_questions
 from doc_assistant.ingest import Ingestor, Outcome, stats
+from doc_assistant.llm import LLM, FakeLLM, GeminiLLM, LLMError
 from doc_assistant.loaders import LoadResult, load_arxiv, load_files
 from doc_assistant.retrieval import MODES, Filters, Hit, Retriever
 
@@ -63,6 +66,11 @@ def build_parser() -> argparse.ArgumentParser:
     evaluation.add_argument("--questions", type=Path, default=DEFAULT_QUESTIONS)
     evaluation.add_argument("--k", type=int, default=5)
     evaluation.add_argument("--misses", action="store_true", help="list the missed questions")
+
+    ask = commands.add_parser("ask", help="answer a question from the documents, with sources")
+    ask.add_argument("question")
+    ask.add_argument("--source", choices=["arxiv", "file"])
+    ask.add_argument("--no-stream", action="store_true", help="print the answer only when done")
     return parser
 
 
@@ -85,12 +93,14 @@ def main(argv: list[str] | None = None) -> int:
             return search(args, Settings())
         if args.command == "eval":
             return run_eval(args, Settings())
+        if args.command == "ask":
+            return ask(args, Settings())
         chunking = ChunkSettings(args.max_chars, args.overlap)
         result = load(args)
         if args.command == "inspect":
             return inspect(result, chunking, args.show)
         return ingest(result, chunking, Settings())
-    except (ValueError, OSError, RuntimeError, EmbeddingError) as error:
+    except (ValueError, OSError, RuntimeError, EmbeddingError, LLMError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
     except OperationalError:
@@ -140,12 +150,52 @@ def ingest(result: LoadResult, chunking: ChunkSettings, settings: Settings) -> i
 def build_embedder(settings: Settings) -> Embedder:
     if settings.embedder == "fake":
         return FakeEmbedder()
+    client = gemini_client(settings, "EMBEDDER=fake")
+    return GeminiEmbedder(client, settings.embedding_model, settings.embed_batch_size)
+
+
+def build_llm(settings: Settings) -> LLM:
+    if settings.llm == "fake":
+        return FakeLLM()
+    return GeminiLLM(gemini_client(settings, "LLM=fake"), settings.generation_model)
+
+
+def gemini_client(settings: Settings, offline_hint: str) -> genai.Client:
     if settings.gemini_api_key is None:
         raise RuntimeError(
-            "GEMINI_API_KEY is not set. Put it in .env, or try offline with EMBEDDER=fake."
+            f"GEMINI_API_KEY is not set. Put it in .env, or try offline with {offline_hint}."
         )
-    client = genai.Client(api_key=settings.gemini_api_key.get_secret_value())
-    return GeminiEmbedder(client, settings.embedding_model, settings.embed_batch_size)
+    return genai.Client(api_key=settings.gemini_api_key.get_secret_value())
+
+
+def ask(args: argparse.Namespace, settings: Settings) -> int:
+    embedder, llm = build_embedder(settings), build_llm(settings)
+    stream = not args.no_stream
+
+    def show(piece: str) -> None:
+        print(piece, end="", flush=True)
+
+    with database(settings) as sessions:
+        assistant = Assistant(Retriever(sessions, embedder), llm, settings.answer_k)
+        answer = assistant.ask(args.question, Filters(source=args.source), show if stream else None)
+    if stream and answer.sources and answer.status != "not_found":
+        print("\n")  # the streamed text is already on screen; below: the checked result
+    print(show_answer(answer, include_text=not stream or answer.status == "not_found"))
+    return 0 if answer.status == "answered" else 1
+
+
+def show_answer(answer: Answer, include_text: bool = True) -> str:
+    lines = [answer.text, ""] if include_text else []
+    if answer.citations:
+        lines.append("Sources:")
+        for c in answer.citations:
+            page = f", page {c.page}" if c.page else ""
+            lines.append(f"  [{c.number}] {c.title}{page}  {c.url or c.document_key}")
+    lines += [f"warning: {w}" for w in answer.warnings]
+    if answer.model:
+        lines.append(f"({answer.status}; {answer.model}; tokens in {answer.input_tokens}, "
+                     f"out {answer.output_tokens})")  # fmt: skip
+    return "\n".join(lines).strip()
 
 
 @contextmanager

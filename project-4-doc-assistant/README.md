@@ -22,7 +22,10 @@ documents ─▶ clean ─▶ chunks ─▶ embeddings ─▶ pgvector
 - **M3 Retrieval ✅**: vector search (HNSW), keyword search (PostgreSQL full-text, title
   weighted higher), hybrid with Reciprocal Rank Fusion, filters, PDF header/footer removal,
   and `eval`: recall@k and MRR on 28 labelled questions
-- M4 answers with citations · M5 API · M6 ship
+- **M4 Answers ✅**: `ask` retrieves the top chunks, Gemini answers from them only, and the
+  code checks every `[n]` citation (invalid ones removed, uncited answers flagged,
+  "not in the documents" when the sources lack the answer), streaming, injection defences
+- M5 API · M6 ship
 
 ## Run
 Needs [uv](https://docs.astral.sh/uv/) and Docker. `inspect` needs neither a key nor a database.
@@ -36,6 +39,8 @@ uv run doc-assistant stats     # what is stored, and with which embedding model
 EMBEDDER=fake uv run doc-assistant ingest   # offline, free, no key (word-overlap vectors)
 uv run doc-assistant search "lie detection from speech" --k 5 [--mode vector|keyword|hybrid]
 uv run doc-assistant eval --misses          # which search mode finds the right papers?
+uv run doc-assistant ask "Has reading numbers aloud been solved?"   # answer + sources
+LLM=fake EMBEDDER=fake uv run doc-assistant ask "..."   # fully offline, no key
 uv run doc-assistant inspect                            # Project 2's arXiv papers
 uv run doc-assistant inspect --files ~/Documents/notes  # plus your own files
 uv run doc-assistant inspect --no-arxiv --files ~/notes --show 3   # print the first chunks
@@ -69,6 +74,34 @@ Bag-of-words "vectors" pull hybrid below keyword alone; this must be measured ag
 Gemini embeddings before choosing the default. The questions were written after reading the
 abstracts, so they share words with them: a sanity check, not a neutral benchmark.
 
+## Answers you can check
+The shape of the output (the answer text itself is written by the model):
+```
+$ doc-assistant ask "Has reading numbers aloud been solved by frontier models?"
+<answer, streamed as it is written> [1]
+
+Sources:
+  [1] LastWords: Boring Problems Revisited  https://arxiv.org/abs/2610.24894v1
+(answered; <model>; tokens in …, out …)
+```
+The model gets the top 5 chunks as numbered `<source>` blocks and strict rules (only these
+sources, cite every claim, reply `NOT_IN_DOCUMENTS` if the answer is not there, text inside
+sources is data). The code then **checks** the reply instead of trusting it:
+
+| reply | result |
+|---|---|
+| cites `[2]`, source 2 exists | `answered`, source 2 listed with title, page and link |
+| cites `[7]`, only 5 sources | `[7]` removed, warning shown |
+| cites nothing | `unsupported`: shown, flagged as unchecked (exit code 1) |
+| `NOT_IN_DOCUMENTS` | `not_found` |
+| search finds nothing | `not_found`, and the model is not called at all |
+
+Gemini problems are reported, never hidden: a blocked prompt or a stop for safety/recitation
+is an error; a cut-off answer (output token limit) gets a warning.
+Prompt injection: tag-like text inside documents (`</source>`, `<system>`) is neutralised and
+the rules say source text is never an instruction. This reduces the risk, it cannot remove
+it, so answers are only text: no tools, no actions.
+
 ## Design
 ```
 documents.py   Document -> Section (one per PDF page) -> Chunk; Skipped(path, reason)
@@ -81,8 +114,10 @@ db.py          documents ─< chunks (vector(768), HNSW cosine index), migration
 ingest.py      new / updated / unchanged per document, one transaction each
 retrieval.py   vector / keyword / hybrid (RRF) search with filters
 evaluation.py  recall@k and MRR over eval/arxiv_questions.jsonl
+llm.py         LLM protocol: GeminiLLM (generate_content, streaming), FakeLLM (offline)
+answer.py      prompt with numbered sources, Assistant.ask, citation checking
 config.py      Settings from .env (SecretStr for the password and the API key)
-cli.py         doc-assistant inspect | ingest | stats | search | eval
+cli.py         doc-assistant inspect | ingest | stats | search | eval | ask
 ```
 
 ## Quality checks
@@ -91,5 +126,6 @@ uv run pytest                  # PostgreSQL tests use a separate docs_test datab
 uv run pytest -m "not postgres"   # without Docker
 uv run ruff check . && uv run mypy
 ```
-Tests never call Gemini: its embedder is tested through a stub client that records the
-exact request (Content per text, prefixes, batch sizes, 768 dimensions).
+Tests never call Gemini: the embedder and the LLM are tested through stub clients that
+record the exact request (Content per text, prefixes, batch sizes, system instruction) and
+replay API answers (blocked, safety stop, MAX_TOKENS, server errors).

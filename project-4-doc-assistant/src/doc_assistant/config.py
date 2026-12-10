@@ -3,6 +3,7 @@
     POSTGRES_PASSWORD=...   -> postgres_password = SecretStr('**********')
     GEMINI_API_KEY=...      -> gemini_api_key    = SecretStr('**********')
     EMBEDDER=fake           -> embedder = "fake" (offline, free; for trying things)
+    LLM=fake                -> llm = "fake"      (offline answers, no key)
 
 SecretStr: printing settings or logging them shows '**********', never the key.
 """
@@ -32,6 +33,11 @@ class Settings(BaseSettings):
     embedding_model: str = "gemini-embedding-2"
     # Texts per API request. Each text is wrapped in its own Content (see embeddings.py).
     embed_batch_size: int = Field(50, ge=1, le=250)
+
+    # M4 answers. Model ids change often: check the Gemini models page, then set it here.
+    llm: Literal["gemini", "fake"] = "gemini"
+    generation_model: str = "gemini-3.8-flash"
+    answer_k: int = Field(5, ge=1, le=20)  # chunks shown to the model per question
 
     @field_validator("postgres_password", "gemini_api_key", mode="before")
     @classmethod
