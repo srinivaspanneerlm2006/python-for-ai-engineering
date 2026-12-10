@@ -5,6 +5,8 @@
         Conversations are saved in PostgreSQL (docker compose up -d): the same --thread
         continues later, even after a restart, including an approval left waiting.
 
+    automation bot                         the Telegram bot (TELEGRAM_BOT_TOKEN, allowed ids)
+
     automation tools                       list the tools (read / WRITE) and their arguments
     automation call find_transactions '{"month": "2026-12", "sort": "largest"}'
     automation call add_transaction '{"kind": "expense", "amount": 250, "category": "food"}'
@@ -16,6 +18,7 @@ ask / chat also need GEMINI_API_KEY. Changes always show what they will do and a
 
 import argparse
 import json
+import logging
 import sys
 from collections.abc import Callable
 from typing import Any
@@ -24,10 +27,13 @@ import psycopg
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from automation.agent import Approval, ChatModel, Conversation, Turn, build_agent
+from automation.bot import Bot, run
 from automation.config import Settings
 from automation.expense_client import ApiError, ExpenseClient, make_http
 from automation.memory import checkpointer
 from automation.model import build_model
+from automation.telegram import TelegramApi
+from automation.telegram import make_http as make_telegram_http
 from automation.tools import TOOLS, ToolArgsError, call_tool, preview
 
 
@@ -42,6 +48,7 @@ def build_parser() -> argparse.ArgumentParser:
     one = commands.add_parser("ask", help="ask the agent one question")
     one.add_argument("question")
     chat = commands.add_parser("chat", help="talk to the agent (empty line or Ctrl+D ends)")
+    commands.add_parser("bot", help="run the Telegram bot (Ctrl+C stops)")
     for sub in (one, chat):
         sub.add_argument("--thread", default="cli", help="conversation name (default: cli)")
     return parser
@@ -52,6 +59,8 @@ def main(argv: list[str] | None = None, ask: Callable[[str], str] = input) -> in
     if args.command == "tools":
         return show_tools()
     try:
+        if args.command == "bot":
+            return run_bot(Settings())
         if args.command in ("ask", "chat"):
             settings = Settings()
             model = build_model(settings)  # first: a missing key fails before anything else
@@ -99,6 +108,27 @@ def show(turn: Turn, conversation: Conversation, ask: Callable[[str], str]) -> N
 def confirm(waiting: Approval, ask: Callable[[str], str]) -> bool:
     print(f"\n  ✋ {waiting.preview}")
     return ask("  Approve? [y/N] ").strip().lower() in ("y", "yes")
+
+
+def run_bot(settings: Settings) -> int:
+    if settings.telegram_bot_token is None:
+        raise RuntimeError("TELEGRAM_BOT_TOKEN is not set: put it in .env (see .env.example).")
+    if not settings.telegram_allowed_user_ids:
+        raise RuntimeError("TELEGRAM_ALLOWED_USER_IDS is empty: nobody could use the bot.")
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+    )
+    model = build_model(settings)
+    telegram = TelegramApi(make_telegram_http(), settings.telegram_bot_token)
+    with checkpointer(settings) as saver:
+        agent = build_agent(model, client(settings), saver, settings.agent_max_steps)
+        bot = Bot(telegram, agent, settings.telegram_allowed_user_ids)
+        print(f"bot running for {len(settings.telegram_allowed_user_ids)} user(s); Ctrl+C stops")
+        try:
+            run(bot, settings.telegram_poll_seconds)
+        except KeyboardInterrupt:
+            print("stopped")
+    return 0
 
 
 def show_tools() -> int:

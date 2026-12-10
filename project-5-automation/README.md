@@ -22,11 +22,13 @@ weekly: new arXiv papers (P2) ─▶ ingest (P4) ─▶ summaries + budget statu
 - **M3 Approvals + memory ✅**: before any write the graph stops (`interrupt()`) with the
   preview; conversations and waiting approvals are saved in PostgreSQL (LangGraph's
   checkpointer), per thread, so an approval can come later, even after a restart
-- M4 Telegram · M5 research digest · M6 quality + ship
+- **M4 Telegram ✅**: `automation bot`, the agent in a private Telegram chat; every change
+  comes as a message with ✅ Approve / ❌ Reject buttons; only listed user ids
+- M5 research digest · M6 quality + ship
 
-> Gemini has not been called live yet (no key): the agent is tested with a scripted model
-> against the real Project 3 app. The first real run is `automation chat` with
-> `GEMINI_API_KEY` set.
+> Gemini and Telegram have not been called live yet (no key, no bot token): the agent is
+> tested with a scripted model against the real Project 3 app, the bot against a fake
+> Telegram. The first real runs are `automation chat`, then `automation bot`.
 
 ## Run
 Needs [uv](https://docs.astral.sh/uv/) and the Expense API running (Project 3:
@@ -38,6 +40,7 @@ docker compose up -d        # PostgreSQL for conversations (127.0.0.1:5436)
 uv run automation chat      # talk to the agent (needs GEMINI_API_KEY)
 uv run automation chat --thread groceries   # another conversation; same name = continue it
 uv run automation ask "How much did I spend on food this month?"
+uv run automation bot       # the Telegram bot (see "Telegram" below)
 uv run automation tools     # what the agent may do: read tools and WRITE tools
 uv run automation call month_summary '{"month": "2026-12"}'
 uv run automation call find_transactions '{"category": "food", "sort": "largest", "limit": 5}'
@@ -118,6 +121,39 @@ chat). Same thread later = the model sees the earlier turns; a pending approval 
 still pending, and `chat` asks about it first. Only the last 40 messages go to the
 model, cut at a question so no tool result loses its call.
 
+## Telegram
+1. In Telegram, talk to @BotFather: `/newbot`, pick a name; it gives a token.
+   Put it in `.env` as `TELEGRAM_BOT_TOKEN` (never in chat or in git).
+2. `uv run automation bot` with `TELEGRAM_ALLOWED_USER_IDS` still empty refuses to start;
+   put any number there first, start the bot, message it: it answers "Your Telegram user
+   id is N". Put N in `.env` (several: `111,222`) and restart.
+3. Ask away. A change arrives as:
+```
+Shall I do this?
+
+Add expense ₹250.00 · food · today (2026-12-10) · lunch
+[ ✅ Approve ]  [ ❌ Reject ]
+```
+How it works (`bot.py`, `telegram.py`):
+- **Long polling**: `getUpdates` waits up to 30 s for news; no public URL or webhook is
+  needed, so the bot runs on a laptop. Updates are handled one at a time.
+- **Telegram client**: five Bot API methods over httpx (no bot framework: those are
+  async, the agent is not, and five methods are easy to own and to fake in tests).
+- **Who**: only listed user ids, only private chats (in a group anyone could press the
+  buttons). A stranger only learns their own id; the model never sees their message.
+- **Thread** per person: `telegram-<user id>` in Postgres, so a restart keeps the chat
+  and the waiting approval; the button still works afterwards.
+- **Buttons** carry the call id (`y:<id>` / `n:<id>`). A press counts only if exactly that
+  call is waiting: an old button, a double tap or forged data approves nothing. After a
+  press the buttons are replaced by "✅ Approved" / "❌ Rejected".
+- A new message while an approval waits gets the question and buttons again.
+- Failures (API down, model error) become a short message; the bot keeps running.
+  Telegram errors back off 1, 2, 4 … 60 s.
+- The token is in every request URL: httpx's request log is switched off and our errors
+  never include the URL.
+- Messages are sent as plain text (no Markdown), so notes with `*` or `_` cannot break
+  or style a message. Longer than 4096 characters: cut.
+
 Why LangChain's `ChatGoogleGenerativeAI` and not google-genai directly (as in Project 4):
 LangGraph passes LangChain messages around, and this class converts tool calls and results
 to Gemini's format and back, including the "thought signatures" Gemini requires on
@@ -134,12 +170,14 @@ agent.py           AgentState, system prompt, build_agent: the StateGraph
                    Conversation: ask / decide / pending for one thread
 model.py           Gemini (ChatGoogleGenerativeAI) with the tools bound
 memory.py          PostgreSQL checkpointer (creates LangGraph's tables itself)
-cli.py             automation ask | chat | tools | call
+telegram.py        Bot API client (getUpdates, sendMessage, buttons, edits)
+bot.py             Bot: who may talk, one thread per person, buttons -> decide(), run loop
+cli.py             automation ask | chat | bot | tools | call
 ```
 
 ## Quality checks
 ```
-uv run pytest      # 61 tests, against the REAL Project 3 app in memory; the restart
+uv run pytest      # 80 tests, against the REAL Project 3 app in memory; the restart
                    # test uses the compose Postgres (skipped when it is not running)
 uv run ruff check . && uv run mypy
 ```
@@ -151,3 +189,5 @@ self-correction after an error, approved / rejected / disabled writes, step limi
 server down. The Gemini declarations are checked offline by converting the specs.
 Approvals: pause and resume, no = nothing written, two writes in one reply each written
 once, threads kept apart, and a waiting approval found by a NEW connection and graph.
+The bot runs against a fake Telegram (`tests/fake_telegram.py`, an httpx MockTransport):
+buttons, stale and double presses, strangers, groups, failures, back-off, restarts.

@@ -22,17 +22,18 @@ You are my Python engineering mentor and implementation assistant.
 - The `approval` node only calls interrupt(); it must never write or call anything with side effects. A write runs in `tools` only when decisions[call_id] is True.
 - Postgres for this project: port 5436 (5433/5434/5435 belong to other projects: never touch them). Never `docker compose down -v`.
 - Tool errors the model can fix -> messages (ToolResult ok=False). Server down / login refused -> raised.
-- Gemini has not been called live yet (no key): first real run = `automation chat`.
+- Gemini and Telegram have not been called live yet (no key / token): first real runs = `automation chat`, then `automation bot`.
+- Bot: only TELEGRAM_ALLOWED_USER_IDS, only private chats; a button press counts only if its call id is the one waiting. Never log request URLs (the bot token is in them).
 - Money is Decimal; float tool arguments go through str() first.
 - Secrets only in `.env` (git-ignored); variables documented in `.env.example`.
 - Do not run `uv init` here: /home/blackman/pyproject.toml is a uv workspace.
 - Project 3 is a dev dependency (path, editable): tests run its real app in memory.
-- Commands: `uv run pytest`, `uv run ruff check .`, `uv run ruff format .`, `uv run mypy`, `uv run automation ask|chat|tools|call`, `docker compose up -d` (Postgres on 5436)
+- Commands: `uv run pytest`, `uv run ruff check .`, `uv run ruff format .`, `uv run mypy`, `uv run automation ask|chat|bot|tools|call`, `docker compose up -d` (Postgres on 5436)
 
 ## Milestones
 - [x] M1 Tools: typed Expense API client, read/write tools with Pydantic args, previews, contract tests against Project 3
 - [x] M2 Agent graph: LangGraph StateGraph, Gemini function calling, model <-> tools loop, step limit
 - [x] M3 Approvals + memory: interrupt before writes, Postgres checkpointer, threads, resume
-- [ ] M4 Telegram: bot, approve/reject buttons, allowed users only
+- [x] M4 Telegram: bot, approve/reject buttons, allowed users only
 - [ ] M5 Research digest: P2 scrape -> P4 ingest -> summaries + budget status -> Telegram, weekly schedule
 - [ ] M6 Quality + ship: agent eval set, cost logging, CI, Docker, README

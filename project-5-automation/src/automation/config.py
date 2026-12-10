@@ -1,9 +1,11 @@
 """Settings from the environment / .env (git-ignored). Secrets are SecretStr: printing
 the settings or an error shows '**********', never the value."""
 
+from typing import Annotated
+
 from psycopg.conninfo import make_conninfo
 from pydantic import Field, SecretStr, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -32,6 +34,19 @@ class Settings(BaseSettings):
     postgres_host: str = "127.0.0.1"
     postgres_port: int = 5436
 
+    # M4 Telegram: the token from @BotFather, and who may use the bot (numeric user ids,
+    # comma separated: the bot tells a stranger their id, so you can find your own).
+    telegram_bot_token: SecretStr | None = None
+    telegram_allowed_user_ids: Annotated[frozenset[int], NoDecode] = frozenset()
+    telegram_poll_seconds: int = Field(30, ge=1, le=50)  # long polling wait
+
+    @field_validator("telegram_allowed_user_ids", mode="before")
+    @classmethod
+    def _id_list(cls, value: object) -> object:
+        if isinstance(value, str):
+            return frozenset(int(part) for part in value.replace(" ", "").split(",") if part)
+        return value
+
     def conninfo(self, database: str | None = None) -> str:
         """libpq connection string; make_conninfo quotes the password safely."""
         if self.postgres_password is None:
@@ -47,6 +62,7 @@ class Settings(BaseSettings):
         "expense_api_password",
         "gemini_api_key",
         "postgres_password",
+        "telegram_bot_token",
         mode="before",
     )
     @classmethod
