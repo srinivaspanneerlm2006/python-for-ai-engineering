@@ -1,0 +1,90 @@
+"""Tables (SQLAlchemy 2.0). The schema itself is created by Alembic migrations.
+
+    documents  one row per Document (key is unique)       content_hash + embedding_model
+       │                                                   decide whether to re-embed
+       └─< chunks  one row per Chunk, ON DELETE CASCADE    text, page, embedding vector(768)
+
+HNSW index on chunks.embedding with cosine distance:
+  without it, a search compares the question with EVERY chunk (exact, slow at millions);
+  HNSW is a graph of "nearby" vectors that finds the closest ones in a few hops
+  (approximate: may very rarely miss one, but stays fast as the table grows).
+"""
+
+from datetime import datetime
+from typing import Any
+
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    String,
+    Text,
+    UniqueConstraint,
+    create_engine,
+    func,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.engine import URL, Engine
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+from doc_assistant.config import EMBEDDING_DIM
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class DocumentRow(Base):
+    __tablename__ = "documents"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(String(500), unique=True)
+    source: Mapped[str] = mapped_column(String(20))
+    title: Mapped[str] = mapped_column(Text)
+    meta: Mapped[dict[str, Any]] = mapped_column("metadata", JSONB, default=dict)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    # Vectors from different models live in different "spaces" and cannot be compared,
+    # so we remember which model made them; a model change forces re-embedding.
+    embedding_model: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    # passive_deletes: deleting a document lets the DATABASE delete its chunks (CASCADE)
+    chunks: Mapped[list[ChunkRow]] = relationship(
+        back_populates="document", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+    __table_args__ = (CheckConstraint("source IN ('arxiv', 'file')", name="source_known"),)
+
+
+class ChunkRow(Base):
+    __tablename__ = "chunks"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    document_id: Mapped[int] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"))
+    ordinal: Mapped[int]
+    page: Mapped[int | None]
+    text: Mapped[str] = mapped_column(Text)
+    embedding: Mapped[list[float]] = mapped_column(Vector(EMBEDDING_DIM))
+
+    document: Mapped[DocumentRow] = relationship(back_populates="chunks")
+
+    __table_args__ = (
+        UniqueConstraint("document_id", "ordinal", name="uq_chunks_document_ordinal"),
+        CheckConstraint("ordinal >= 0", name="ordinal_not_negative"),
+        CheckConstraint("page IS NULL OR page >= 1", name="page_positive"),
+        CheckConstraint("length(text) > 0", name="text_not_empty"),
+        Index(
+            "ix_chunks_embedding_hnsw",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_with={"m": 16, "ef_construction": 64},
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
+    )
+
+
+def make_engine(url: URL) -> Engine:
+    return create_engine(url, pool_pre_ping=True)

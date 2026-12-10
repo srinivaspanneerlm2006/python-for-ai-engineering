@@ -1,0 +1,52 @@
+"""Settings from environment variables / .env (never hard-coded secrets).
+
+    POSTGRES_PASSWORD=...   -> postgres_password = SecretStr('**********')
+    GEMINI_API_KEY=...      -> gemini_api_key    = SecretStr('**********')
+    EMBEDDER=fake           -> embedder = "fake" (offline, free; for trying things)
+
+SecretStr: printing settings or logging them shows '**********', never the key.
+"""
+
+from typing import Literal
+
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy import URL
+
+# The vector size is part of the DATABASE SCHEMA (vector(768) column). Changing it means
+# a migration and re-embedding everything, so it is a constant, not a setting.
+EMBEDDING_DIM = 768
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+    postgres_user: str = "docs"
+    postgres_password: SecretStr | None = None
+    postgres_db: str = "docs"
+    postgres_host: str = "127.0.0.1"
+    postgres_port: int = 5435
+
+    gemini_api_key: SecretStr | None = None
+    embedder: Literal["gemini", "fake"] = "gemini"
+    embedding_model: str = "gemini-embedding-2"
+    # Texts per API request. Each text is wrapped in its own Content (see embeddings.py).
+    embed_batch_size: int = Field(50, ge=1, le=250)
+
+    @field_validator("postgres_password", "gemini_api_key", mode="before")
+    @classmethod
+    def empty_means_missing(cls, value: object) -> object:
+        """`GEMINI_API_KEY=` (empty, as in .env.example) means "not set", not a blank key."""
+        return None if isinstance(value, str) and not value.strip() else value
+
+    def database_url(self, database: str | None = None) -> URL:
+        if self.postgres_password is None:
+            raise RuntimeError("POSTGRES_PASSWORD is not set. Copy .env.example to .env.")
+        return URL.create(
+            "postgresql+psycopg",
+            username=self.postgres_user,
+            password=self.postgres_password.get_secret_value(),
+            host=self.postgres_host,
+            port=self.postgres_port,
+            database=database or self.postgres_db,
+        )
