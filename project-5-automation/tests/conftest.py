@@ -7,6 +7,7 @@ an httpx.Client, so ExpenseClient uses it exactly like a real HTTP connection.
 
 from collections.abc import Iterator
 
+import psycopg
 import pytest
 from expense_api.config import Settings as ApiSettings
 from expense_api.main import create_app
@@ -16,6 +17,7 @@ from pwdlib import PasswordHash
 from pwdlib.hashers.argon2 import Argon2Hasher
 from pydantic import SecretStr
 
+from automation.config import Settings
 from automation.expense_client import ExpenseClient
 
 FAST_HASHER = PasswordHash((Argon2Hasher(time_cost=1, memory_cost=1024, parallelism=1),))
@@ -36,3 +38,19 @@ def server() -> Iterator[TestClient]:
 @pytest.fixture
 def api(server: TestClient) -> ExpenseClient:
     return ExpenseClient(server, EMAIL, SecretStr(PASSWORD))
+
+
+@pytest.fixture
+def pg_settings() -> Iterator[Settings]:
+    """A throwaway database in this project's Postgres (docker compose up -d)."""
+    settings = Settings()
+    try:
+        admin = psycopg.connect(settings.conninfo(), autocommit=True, connect_timeout=3)
+    except (RuntimeError, psycopg.OperationalError) as error:
+        pytest.skip(f"PostgreSQL not available: {error}")
+    with admin:
+        admin.execute("DROP DATABASE IF EXISTS automation_test WITH (FORCE)")
+        admin.execute("CREATE DATABASE automation_test")
+    yield settings
+    with psycopg.connect(settings.conninfo(), autocommit=True) as admin:
+        admin.execute("DROP DATABASE IF EXISTS automation_test WITH (FORCE)")

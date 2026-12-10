@@ -1,11 +1,14 @@
 """Settings from the environment / .env (git-ignored). Secrets are SecretStr: printing
 the settings or an error shows '**********', never the value."""
 
+from pathlib import Path
 from typing import Annotated
 
 from psycopg.conninfo import make_conninfo
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+MONOREPO = Path(__file__).resolve().parents[3]  # src/automation/config.py -> repo root
 
 
 class Settings(BaseSettings):
@@ -46,6 +49,26 @@ class Settings(BaseSettings):
         if isinstance(value, str):
             return frozenset(int(part) for part in value.replace(" ", "").split(",") if part)
         return value
+
+    # M5 weekly research digest: Project 2 scrapes arXiv, Project 4 ingests, we summarize.
+    # The projects are run as their own commands (subprocess), each with its own .env.
+    project2_dir: Path = MONOREPO / "project-2-web-scraper"
+    project4_dir: Path = MONOREPO / "project-4-doc-assistant"
+    digest_topics: Annotated[tuple[str, ...], NoDecode] = ("retrieval augmented generation",)
+    digest_papers_per_topic: int = Field(20, ge=1, le=100)  # what Project 2 fetches
+    digest_max_papers: int = Field(8, ge=1, le=30)  # what the digest shows
+    digest_step_timeout_seconds: float = Field(900, gt=0)
+
+    @field_validator("digest_topics", mode="before")
+    @classmethod
+    def _topic_list(cls, value: object) -> object:
+        if isinstance(value, str):
+            return tuple(t.strip() for t in value.split(",") if t.strip())
+        return value
+
+    @property
+    def scraper_db(self) -> Path:
+        return self.project2_dir / "data" / "scraper.db"
 
     def conninfo(self, database: str | None = None) -> str:
         """libpq connection string; make_conninfo quotes the password safely."""

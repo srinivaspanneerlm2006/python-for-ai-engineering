@@ -1,0 +1,13 @@
+# The weekly research digest, run once by automation-digest.timer.
+# @PROJECT_DIR@ is filled in by deploy/install-timer.sh.
+[Unit]
+Description=Weekly research digest (Project 5)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=@PROJECT_DIR@
+ExecStart=/usr/bin/env uv run --frozen automation digest
+# a digest that hangs must not block next week's: each step also has its own timeout
+TimeoutStartSec=1h

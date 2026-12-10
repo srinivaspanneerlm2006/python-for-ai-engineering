@@ -6,6 +6,7 @@
         continues later, even after a restart, including an approval left waiting.
 
     automation bot                         the Telegram bot (TELEGRAM_BOT_TOKEN, allowed ids)
+    automation digest [--dry-run]          the weekly research digest (see deploy/ for the timer)
 
     automation tools                       list the tools (read / WRITE) and their arguments
     automation call find_transactions '{"month": "2026-12", "sort": "largest"}'
@@ -21,6 +22,7 @@ import json
 import logging
 import sys
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
 import psycopg
@@ -29,9 +31,10 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 from automation.agent import Approval, ChatModel, Conversation, Turn, build_agent
 from automation.bot import Bot, run
 from automation.config import Settings
+from automation.digest import DigestJob, FirstSentence, ModelSummarizer, RunLog, Summarizer
 from automation.expense_client import ApiError, ExpenseClient, make_http
 from automation.memory import checkpointer
-from automation.model import build_model
+from automation.model import build_model, chat_model
 from automation.telegram import TelegramApi
 from automation.telegram import make_http as make_telegram_http
 from automation.tools import TOOLS, ToolArgsError, call_tool, preview
@@ -49,6 +52,15 @@ def build_parser() -> argparse.ArgumentParser:
     one.add_argument("question")
     chat = commands.add_parser("chat", help="talk to the agent (empty line or Ctrl+D ends)")
     commands.add_parser("bot", help="run the Telegram bot (Ctrl+C stops)")
+    dig = commands.add_parser("digest", help="scrape, ingest, summarize, send the digest")
+    dig.add_argument("--dry-run", action="store_true", help="print it; send and record nothing")
+    dig.add_argument("--no-scrape", action="store_true", help="skip Project 2 (no network)")
+    dig.add_argument("--no-ingest", action="store_true", help="skip Project 4")
+    dig.add_argument(
+        "--since",
+        type=datetime.fromisoformat,
+        help="papers first seen after this time (default: the last sent digest)",
+    )
     for sub in (one, chat):
         sub.add_argument("--thread", default="cli", help="conversation name (default: cli)")
     return parser
@@ -61,6 +73,8 @@ def main(argv: list[str] | None = None, ask: Callable[[str], str] = input) -> in
     try:
         if args.command == "bot":
             return run_bot(Settings())
+        if args.command == "digest":
+            return run_digest(args, Settings())
         if args.command in ("ask", "chat"):
             settings = Settings()
             model = build_model(settings)  # first: a missing key fails before anything else
@@ -129,6 +143,38 @@ def run_bot(settings: Settings) -> int:
         except KeyboardInterrupt:
             print("stopped")
     return 0
+
+
+def run_digest(args: argparse.Namespace, settings: Settings) -> int:
+    """Each part is optional: without a Gemini key the summaries are first sentences,
+    without an Expense API account there are no budgets; --dry-run needs no Telegram."""
+    summarizer: Summarizer = FirstSentence()
+    if settings.gemini_api_key is not None:
+        summarizer = ModelSummarizer(chat_model(settings))
+    api = None
+    if settings.expense_api_email is not None and settings.expense_api_password is not None:
+        api = client(settings)
+    telegram = None
+    if settings.telegram_bot_token is not None:
+        telegram = TelegramApi(make_telegram_http(), settings.telegram_bot_token)
+    if not args.dry_run and not settings.telegram_allowed_user_ids:
+        raise RuntimeError("TELEGRAM_ALLOWED_USER_IDS is empty: nobody to send the digest to.")
+    job = DigestJob(
+        topics=settings.digest_topics, per_topic=settings.digest_papers_per_topic,
+        max_papers=settings.digest_max_papers, project2=settings.project2_dir,
+        project4=settings.project4_dir, scraper_db=settings.scraper_db,
+        timeout=settings.digest_step_timeout_seconds, summarizer=summarizer, api=api,
+        telegram=telegram, chat_ids=sorted(settings.telegram_allowed_user_ids),
+        log=None if args.dry_run else RunLog(settings.conninfo()),
+    )  # fmt: skip
+    digest = job.run(scrape_first=not args.no_scrape, ingest_first=not args.no_ingest,
+                     dry_run=args.dry_run, since=args.since)  # fmt: skip
+    print(digest.text())
+    print("\nsteps:")
+    for step in digest.steps:
+        print(f"  {'ok  ' if step.ok else 'FAIL'} {step.name}: {step.detail}")
+    sent = next((s for s in digest.steps if s.name == "send"), None)
+    return 0 if args.dry_run or (sent is not None and sent.ok) else 1
 
 
 def show_tools() -> int:

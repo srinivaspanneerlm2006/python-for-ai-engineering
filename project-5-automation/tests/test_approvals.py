@@ -2,10 +2,8 @@
 
 Every test runs the REAL Project 3 app behind the tools; the model is scripted."""
 
-from collections.abc import Iterator
 from typing import Any, TypedDict
 
-import psycopg
 import pytest
 from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
@@ -159,22 +157,6 @@ def test_a_conversation_needs_a_checkpointer(api: ExpenseClient) -> None:
 
 
 # ---------- PostgreSQL: the approval survives a restart ----------
-
-
-@pytest.fixture
-def pg_settings() -> Iterator[Settings]:
-    """A throwaway database in this project's Postgres (docker compose up -d)."""
-    settings = Settings()
-    try:
-        admin = psycopg.connect(settings.conninfo(), autocommit=True, connect_timeout=3)
-    except (RuntimeError, psycopg.OperationalError) as error:
-        pytest.skip(f"PostgreSQL not available: {error}")
-    with admin:
-        admin.execute("DROP DATABASE IF EXISTS automation_test WITH (FORCE)")
-        admin.execute("CREATE DATABASE automation_test")
-    yield settings
-    with psycopg.connect(settings.conninfo(), autocommit=True) as admin:
-        admin.execute("DROP DATABASE IF EXISTS automation_test WITH (FORCE)")
 
 
 def test_a_waiting_approval_survives_a_restart(api: ExpenseClient, pg_settings: Settings) -> None:

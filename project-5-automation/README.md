@@ -24,7 +24,10 @@ weekly: new arXiv papers (P2) ─▶ ingest (P4) ─▶ summaries + budget statu
   checkpointer), per thread, so an approval can come later, even after a restart
 - **M4 Telegram ✅**: `automation bot`, the agent in a private Telegram chat; every change
   comes as a message with ✅ Approve / ❌ Reject buttons; only listed user ids
-- M5 research digest · M6 quality + ship
+- **M5 Research digest ✅**: every Monday, Project 2 scrapes arXiv, Project 4 ingests,
+  new papers get a one-line summary, this month's budgets are added, and it all goes to
+  Telegram (`automation digest`, systemd timer in `deploy/`)
+- M6 quality + ship
 
 > Gemini and Telegram have not been called live yet (no key, no bot token): the agent is
 > tested with a scripted model against the real Project 3 app, the bot against a fake
@@ -41,6 +44,7 @@ uv run automation chat      # talk to the agent (needs GEMINI_API_KEY)
 uv run automation chat --thread groceries   # another conversation; same name = continue it
 uv run automation ask "How much did I spend on food this month?"
 uv run automation bot       # the Telegram bot (see "Telegram" below)
+uv run automation digest --dry-run --no-scrape --no-ingest   # see a digest, send nothing
 uv run automation tools     # what the agent may do: read tools and WRITE tools
 uv run automation call month_summary '{"month": "2026-12"}'
 uv run automation call find_transactions '{"category": "food", "sort": "largest", "limit": 5}'
@@ -154,6 +158,53 @@ How it works (`bot.py`, `telegram.py`):
 - Messages are sent as plain text (no Markdown), so notes with `*` or `_` cannot break
   or style a message. Longer than 4096 characters: cut.
 
+## Weekly research digest
+```
+1 scrape     Project 2  uv run web-scraper scrape arxiv --topic T   (each DIGEST_TOPICS)
+2 ingest     Project 4  uv run doc-assistant ingest                 (reads Project 2's DB)
+3 papers     new since the last SENT digest, from Project 2's SQLite (read-only)
+4 summaries  one line per paper: Gemini structured output; no key -> first sentence
+5 budgets    this month from the Expense API (code, not the model: exact numbers)
+6 send       Telegram, to every allowed user; then recorded in digest_runs (Postgres)
+```
+Example. The papers are from a real dry run on the Project 2 database (no key, so first
+sentences); the budget and failed-step lines are illustrative (no Expense API account yet):
+```
+📚 Weekly digest · 10 Dec 2026
+New papers since 03 Dec: 8
+
+1. WüNLP at COILD-INDIC-MT 2026: LoRA-Tuned LLMs for Direct Indic-Indic Translation ...
+   We present our submission to the COILD-INDIC-MT 2026 shared task, which focuses on ...
+   https://arxiv.org/abs/2612.13565v1
+...
+💰 Budgets
+2026-12: spent ₹1,250.50, income ₹0.00, balance -₹1,250.50
+• food: ₹1,250.50 of ₹1,000.00 (125%) ⚠️ over
+
+⚠️ Steps that failed:
+• ingest: GEMINI_API_KEY is not set
+```
+- **Steps are independent**: a failed scrape still sends the papers we have; a down
+  Expense API still sends the papers; the digest lists what failed.
+- **Projects 2 and 4 run as their own commands** (subprocess, an argument list, never a
+  shell string): each keeps its own dependencies, `.env` and database.
+- **At least once**: "new" means since the last digest that was SENT. If sending fails,
+  next week's digest includes those papers again.
+- **Abstracts are data**: the summary prompt says so, and only ids we asked about are
+  used, so a paper cannot add other papers or links.
+- Long digests are split at paper boundaries (Telegram: 4096 characters a message).
+
+Schedule: a systemd **user** timer, every Monday 08:00 (`Persistent=true`: if the laptop
+was off, it runs at the next start; systemd never runs two at once).
+```
+bash deploy/install-timer.sh                         # install + start the timer
+systemctl --user start automation-digest.service     # run once now
+journalctl --user -u automation-digest               # its output
+systemctl --user disable --now automation-digest.timer
+```
+For a full digest the Expense API, Project 4's database (5435) and the keys must be
+there; anything missing shows up as a failed step, not as a crash.
+
 Why LangChain's `ChatGoogleGenerativeAI` and not google-genai directly (as in Project 4):
 LangGraph passes LangChain messages around, and this class converts tool calls and results
 to Gemini's format and back, including the "thought signatures" Gemini requires on
@@ -172,12 +223,14 @@ model.py           Gemini (ChatGoogleGenerativeAI) with the tools bound
 memory.py          PostgreSQL checkpointer (creates LangGraph's tables itself)
 telegram.py        Bot API client (getUpdates, sendMessage, buttons, edits)
 bot.py             Bot: who may talk, one thread per person, buttons -> decide(), run loop
-cli.py             automation ask | chat | bot | tools | call
+digest.py          weekly digest: steps, papers, summaries, budgets, send, digest_runs
+deploy/            systemd user timer + install script
+cli.py             automation ask | chat | bot | digest | tools | call
 ```
 
 ## Quality checks
 ```
-uv run pytest      # 80 tests, against the REAL Project 3 app in memory; the restart
+uv run pytest      # 98 tests, against the REAL Project 3 app in memory; the restart
                    # test uses the compose Postgres (skipped when it is not running)
 uv run ruff check . && uv run mypy
 ```
@@ -191,3 +244,5 @@ Approvals: pause and resume, no = nothing written, two writes in one reply each 
 once, threads kept apart, and a waiting approval found by a NEW connection and graph.
 The bot runs against a fake Telegram (`tests/fake_telegram.py`, an httpx MockTransport):
 buttons, stale and double presses, strangers, groups, failures, back-off, restarts.
+The digest fakes Projects 2 and 4 at the subprocess boundary and uses a small SQLite
+database shaped like Project 2's: order, read-only, failed steps, a failed send retried.
