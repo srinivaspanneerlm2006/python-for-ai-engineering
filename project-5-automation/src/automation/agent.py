@@ -1,47 +1,62 @@
 """The agent: a LangGraph StateGraph we write by hand (no prebuilt agent).
 
-                 ┌──────────────────────────────────────────┐
-                 ▼                                          │
-    START ─▶  model  ──route()──▶ tools ────────────────────┘
-                 │        │
-                 │        └──▶ give_up ─▶ END     (too many steps)
-                 └──▶ END                         (an answer, no tool calls)
+                     ┌──────────────────────────────────────────────┐
+                     ▼                                              │
+    START ─▶  model ──route()──▶ approval ──▶ tools ────────────────┘
+                 │       │   └─────────────────▶ tools   (reads only: no approval)
+                 │       └──▶ give_up ─▶ END             (too many steps)
+                 └──▶ END                                (an answer, no tool calls)
 
-State: the conversation (`messages`) and how many times the model ran (`steps`).
-  model   sends the system prompt + messages + tool declarations to the LLM; the reply is
-          an AIMessage: text, or tool_calls [{name, args, id}], or both
-  tools   runs EVERY tool call of that reply (a model may ask for several at once) and
-          answers each with a ToolMessage carrying the same id
-  route   tool calls left and steps < max -> tools; tool calls but no steps left ->
-          give_up; no tool calls -> END (the reply is the answer)
+State: the conversation (`messages`, appended by the add_messages reducer), the model
+calls of this question (`steps`) and the person's answers (`decisions`: call id -> yes/no).
 
-`add_messages` is the state's REDUCER: a node returns only its NEW messages and LangGraph
-appends them. Without it, each node would have to return the whole history.
+APPROVAL (M3). A write tool never runs until a person says yes, and the yes may come
+much later, from another process (the Telegram bot, M4), after a restart:
+  approval  for each write call: interrupt({"tool", "preview", "call_id"}). The graph STOPS
+            and saves everything in the checkpointer (PostgreSQL). Resuming with
+            Command(resume=True / False) continues exactly there.
+  tools     runs a write ONLY if decisions[call_id] is True.
 
-Writes (add / change / delete) run only if `approve(tool, preview)` says yes. In M2 that
-is a question on the terminal; in M3 it becomes a LangGraph interrupt, so the approval
-can come later, from Telegram, even after a restart.
+Why two nodes and not "ask, then write" inside one: on resume LangGraph runs the
+interrupted node again FROM ITS START (earlier interrupt() calls return the saved answers).
+A node that wrote #1 and then asked about #2 would write #1 twice. The approval node
+only asks; it changes nothing, so running it again is harmless (tests/test_approvals.py
+shows the trap in a three-line graph).
 """
 
+import json
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import date
 from typing import Annotated, Any, Literal, Protocol, TypedDict
 
-from langchain_core.messages import AIMessage, AnyMessage, SystemMessage, ToolMessage
+from langchain_core.messages import (
+    AIMessage,
+    AnyMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)  # fmt: skip
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import Command, interrupt
 
-from automation.expense_client import ExpenseClient
+from automation.expense_client import ApiProblem, ExpenseClient
 from automation.tools import TOOLS, ToolArgsError, call_tool, preview
 
 MAX_TOOL_RESULT_CHARS = 6000  # one huge result must not fill the model's context
-Approve = Callable[[str, str], bool]  # (tool name, preview sentence) -> allowed?
+HISTORY_LIMIT = 40  # messages sent to the model; older ones stay saved, unsent
+REJECTED = '{"error":"The person rejected this action. Nothing was changed."}'
+
+Agent = CompiledStateGraph[Any, None, Any, Any]
 
 
 class AgentState(TypedDict):
     messages: Annotated[list[AnyMessage], add_messages]
     steps: int
+    decisions: dict[str, bool]
 
 
 class ChatModel(Protocol):
@@ -68,68 +83,116 @@ Rules:
 - Answer briefly, in the person's language, with ₹ amounts."""
 
 
+def recent(messages: Sequence[AnyMessage], limit: int) -> list[AnyMessage]:
+    """The last `limit` messages, cut so they START with a person's message: a cut in the
+    middle could leave a tool result without the call that asked for it, and Gemini
+    refuses that. If even the latest question needs more, it is sent whole."""
+    if len(messages) <= limit:
+        return list(messages)
+    starts = [i for i, m in enumerate(messages) if isinstance(m, HumanMessage)]
+    cut = next((i for i in starts if len(messages) - i <= limit), starts[-1] if starts else 0)
+    return list(messages[cut:])
+
+
+def approved(answer: object) -> bool:
+    """Only an explicit yes counts. Anything else (False, "maybe", None, junk) is a no."""
+    return answer is True or (isinstance(answer, dict) and answer.get("approved") is True)
+
+
 def build_agent(
-    model: ChatModel, api: ExpenseClient, approve: Approve | None = None, max_steps: int = 8,
-    today: Callable[[], date] = date.today,
-) -> CompiledStateGraph[AgentState, None, AgentState, AgentState]:  # fmt: skip
+    model: ChatModel, api: ExpenseClient, checkpointer: BaseCheckpointSaver[Any] | None = None,
+    max_steps: int = 8, today: Callable[[], date] = date.today,
+    history_limit: int = HISTORY_LIMIT,
+) -> Agent:  # fmt: skip
     def call_model(state: AgentState) -> dict[str, Any]:
-        prompt = [SystemMessage(system_prompt(today())), *state["messages"]]
+        prompt = [SystemMessage(system_prompt(today())), *recent(state["messages"], history_limit)]
         reply = model.invoke(prompt)
         return {"messages": [reply], "steps": state.get("steps", 0) + 1}
 
-    def run_tools(state: AgentState) -> dict[str, Any]:
-        last = state["messages"][-1]
-        assert isinstance(last, AIMessage)
-        return {"messages": [run_one(call) for call in last.tool_calls]}
+    def ask_approval(state: AgentState) -> dict[str, Any]:
+        # NO side effects in this node: it runs again from the top on every resume.
+        decisions: dict[str, bool] = {}
+        for call in _last_ai(state).tool_calls:
+            sentence = _write_preview(call["name"], call["args"])
+            if sentence is None:
+                continue  # a read, or invalid arguments: tools reports, nothing is written
+            call_id = str(call["id"])
+            answer = interrupt({"tool": call["name"], "preview": sentence, "call_id": call_id})
+            decisions[call_id] = approved(answer)
+        return {"decisions": decisions}
 
-    def run_one(call: Any) -> ToolMessage:
-        name, args, call_id = call["name"], call["args"], call["id"]
+    def _write_preview(name: str, args: dict[str, Any]) -> str | None:
         tool = TOOLS.get(name)
-        if tool is not None and tool.writes:
-            refusal = check_approval(name, args)
-            if refusal is not None:
-                return ToolMessage(refusal, tool_call_id=call_id, name=name, status="error")
+        if tool is None or not tool.writes:
+            return None
+        try:
+            return preview(api, name, args)
+        except ToolArgsError, ApiProblem:
+            return None  # bad arguments / no such transaction: the tool call reports it
+
+    def run_tools(state: AgentState) -> dict[str, Any]:
+        decisions = state.get("decisions") or {}
+        return {"messages": [run_one(call, decisions) for call in _last_ai(state).tool_calls],
+                "decisions": {}}  # fmt: skip
+
+    def run_one(call: Any, decisions: dict[str, bool]) -> ToolMessage:
+        name, args, call_id = call["name"], call["args"], str(call["id"])
+        tool = TOOLS.get(name)
+        if tool is not None and tool.writes and decisions.get(call_id) is not True:
+            return _not_written(call_id, name, args, asked=call_id in decisions)
         result = call_tool(api, name, args)
         return ToolMessage(result.text()[:MAX_TOOL_RESULT_CHARS], tool_call_id=call_id,
                            name=name, status="success" if result.ok else "error")  # fmt: skip
 
-    def check_approval(name: str, args: dict[str, Any]) -> str | None:
-        """None = approved. Otherwise the message the model gets instead of a result."""
-        try:
-            sentence = preview(api, name, args)
-        except ToolArgsError:
-            return None  # invalid arguments: call_tool reports them, nothing is written
-        if approve is None:
-            return '{"error":"Changes are switched off in this session. Tell the person."}'
-        if not approve(name, sentence):
-            return '{"error":"The person rejected this action. Nothing was changed."}'
-        return None
+    def _not_written(call_id: str, name: str, args: dict[str, Any], asked: bool) -> ToolMessage:
+        """A write without a yes. Only an explicit yes runs a write; this says why not."""
+        if asked:
+            text = REJECTED
+        else:  # never asked because its preview failed: report that error, write nothing
+            try:
+                preview(api, name, args)
+                text = '{"error":"Not approved. Nothing was changed. Try again."}'
+            except ToolArgsError as error:
+                text = json.dumps({"error": str(error)})
+            except ApiProblem as problem:
+                text = json.dumps({"error": f"The Expense API refused: {problem.message}"})
+        return ToolMessage(text, tool_call_id=call_id, name=name, status="error")
 
     def give_up(state: AgentState) -> dict[str, Any]:
-        last = state["messages"][-1]
-        assert isinstance(last, AIMessage)
         # Every tool call needs an answer, or the next model call is refused: close them.
-        closed = [ToolMessage('{"error":"Not run: step limit reached."}', tool_call_id=c["id"],
-                              name=c["name"], status="error") for c in last.tool_calls]  # fmt: skip
+        not_run = '{"error":"Not run: step limit reached."}'
+        closed = [ToolMessage(not_run, tool_call_id=c["id"], name=c["name"], status="error")
+                  for c in _last_ai(state).tool_calls]  # fmt: skip
         text = (f"I stopped after {max_steps} steps without finishing. Please ask again, "
                 "more specifically.")  # fmt: skip
         return {"messages": [*closed, AIMessage(text)]}
 
-    def route(state: AgentState) -> Literal["tools", "give_up", "__end__"]:
+    def route(state: AgentState) -> Literal["approval", "tools", "give_up", "__end__"]:
         last = state["messages"][-1]
         if not isinstance(last, AIMessage) or not last.tool_calls:
             return "__end__"
-        return "tools" if state["steps"] < max_steps else "give_up"
+        if state["steps"] >= max_steps:
+            return "give_up"
+        writes = any(getattr(TOOLS.get(c["name"]), "writes", False) for c in last.tool_calls)
+        return "approval" if writes else "tools"
 
     graph = StateGraph(AgentState)
     graph.add_node("model", call_model)
+    graph.add_node("approval", ask_approval)
     graph.add_node("tools", run_tools)
     graph.add_node("give_up", give_up)
     graph.add_edge(START, "model")
-    graph.add_conditional_edges("model", route, ["tools", "give_up", END])
+    graph.add_conditional_edges("model", route, ["approval", "tools", "give_up", END])
+    graph.add_edge("approval", "tools")
     graph.add_edge("tools", "model")
     graph.add_edge("give_up", END)
-    return graph.compile()
+    return graph.compile(checkpointer=checkpointer)
+
+
+def _last_ai(state: AgentState) -> AIMessage:
+    last = state["messages"][-1]
+    assert isinstance(last, AIMessage)
+    return last
 
 
 def answer_text(state: dict[str, Any]) -> str:
@@ -138,3 +201,63 @@ def answer_text(state: dict[str, Any]) -> str:
         if isinstance(message, AIMessage):
             return message.text
     return ""
+
+
+# ---------- one conversation (a LangGraph "thread") ----------
+
+
+@dataclass(frozen=True)
+class Approval:
+    tool: str
+    preview: str
+    call_id: str
+
+
+@dataclass(frozen=True)
+class Turn:
+    """What came out of the graph: a waiting approval, or the answer."""
+
+    answer: str
+    pending: Approval | None = None
+
+
+class PendingApproval(RuntimeError):
+    pass
+
+
+class Conversation:
+    """One thread: its history and any waiting approval live in the checkpointer, so a
+    new process (or the bot after a restart) continues it with the same thread id."""
+
+    def __init__(self, agent: Agent, thread_id: str) -> None:
+        if agent.checkpointer is None:
+            raise ValueError("a Conversation needs an agent built with a checkpointer")
+        self.agent = agent
+        self.config: Any = {"configurable": {"thread_id": thread_id}}
+
+    def ask(self, question: str) -> Turn:
+        waiting = self.pending()
+        if waiting is not None:
+            # A new question now would leave the waiting tool call unanswered.
+            raise PendingApproval(f"First approve or reject: {waiting.preview}")
+        return self._run({"messages": [HumanMessage(question)], "steps": 0, "decisions": {}})
+
+    def decide(self, approve: bool) -> Turn:
+        if self.pending() is None:
+            raise PendingApproval("Nothing is waiting for approval in this conversation.")
+        return self._run(Command(resume=approve))
+
+    def pending(self) -> Approval | None:
+        interrupts = self.agent.get_state(self.config).interrupts
+        return Approval(**interrupts[0].value) if interrupts else None
+
+    def messages(self) -> list[AnyMessage]:
+        values = self.agent.get_state(self.config).values
+        return list(values.get("messages", [])) if values else []
+
+    def _run(self, payload: object) -> Turn:
+        state = self.agent.invoke(payload, self.config)
+        waiting = self.pending()
+        if waiting is not None:
+            return Turn("", waiting)
+        return Turn(answer_text(state))

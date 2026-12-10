@@ -1,6 +1,7 @@
 """Settings from the environment / .env (git-ignored). Secrets are SecretStr: printing
 the settings or an error shows '**********', never the value."""
 
+from psycopg.conninfo import make_conninfo
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -23,7 +24,31 @@ class Settings(BaseSettings):
     agent_timeout_seconds: float = Field(60, gt=0, le=600)
     agent_max_retries: int = Field(3, ge=0, le=10)
 
-    @field_validator("expense_api_email", "expense_api_password", "gemini_api_key", mode="before")
+    # M3 conversations and waiting approvals are saved in PostgreSQL (LangGraph's
+    # checkpointer), in this project's own container: docker compose up -d (port 5436).
+    postgres_user: str = "automation"
+    postgres_password: SecretStr | None = None
+    postgres_db: str = "automation"
+    postgres_host: str = "127.0.0.1"
+    postgres_port: int = 5436
+
+    def conninfo(self, database: str | None = None) -> str:
+        """libpq connection string; make_conninfo quotes the password safely."""
+        if self.postgres_password is None:
+            raise RuntimeError("POSTGRES_PASSWORD is not set: put it in .env (see .env.example).")
+        return make_conninfo(
+            host=self.postgres_host, port=self.postgres_port, user=self.postgres_user,
+            password=self.postgres_password.get_secret_value(),
+            dbname=database or self.postgres_db,
+        )  # fmt: skip
+
+    @field_validator(
+        "expense_api_email",
+        "expense_api_password",
+        "gemini_api_key",
+        "postgres_password",
+        mode="before",
+    )
     @classmethod
     def empty_means_missing(cls, value: object) -> object:
         return None if value == "" else value

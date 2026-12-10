@@ -20,7 +20,7 @@ TODAY = date(2026, 12, 10)
 
 def run(model: ScriptedModel, api: ExpenseClient, question: str, **kwargs: Any) -> dict[str, Any]:
     agent = build_agent(model, api, today=lambda: TODAY, **kwargs)
-    return agent.invoke({"messages": [HumanMessage(question)], "steps": 0})
+    return agent.invoke({"messages": [HumanMessage(question)], "steps": 0, "decisions": {}})
 
 
 def tool_messages(state: dict[str, Any]) -> list[ToolMessage]:
@@ -78,44 +78,6 @@ def test_the_model_can_correct_itself_from_an_error(api: ExpenseClient) -> None:
     assert second.status == "success"
 
 
-def test_an_approved_write_runs(api: ExpenseClient) -> None:
-    asked: list[tuple[str, str]] = []
-    model = ScriptedModel(
-        tool_calls(
-            call("add_transaction", kind="expense", amount=120, category="transport", note="auto")
-        ),  # fmt: skip
-        AIMessage("Added ₹120.00 for transport."),
-    )
-    state = run(model, api, "add 120 auto fare", approve=lambda t, s: asked.append((t, s)) or True)
-    expected = f"Add expense ₹120.00 · transport · today ({date.today()}) · auto"
-    assert asked == [("add_transaction", expected)]
-    assert tool_messages(state)[0].status == "success"
-    assert call_tool(api, "find_transactions", {}).content["total"] == 1
-
-
-@pytest.mark.parametrize(
-    ("approve", "message"),
-    [(lambda tool, sentence: False, "The person rejected this action"),
-     (None, "Changes are switched off")],
-)  # fmt: skip
-def test_a_write_without_approval_changes_nothing(
-    api: ExpenseClient, approve: Any, message: str
-) -> None:
-    target = add(api, amount=99)
-    model = ScriptedModel(tool_calls(call("delete_transaction", id=target)), AIMessage("ok"))
-    [result] = tool_messages(run(model, api, "delete it", approve=approve))
-    assert result.status == "error" and message in result.text
-    assert call_tool(api, "find_transactions", {}).content["total"] == 1  # still there
-
-
-def test_invalid_write_arguments_never_reach_the_person(api: ExpenseClient) -> None:
-    asked: list[str] = []
-    model = ScriptedModel(tool_calls(call("add_transaction", kind="expense", amount=-1,
-                                          category="food")), AIMessage("sorry"))  # fmt: skip
-    [result] = tool_messages(run(model, api, "add", approve=lambda t, s: asked.append(s) or True))
-    assert asked == [] and "greater than 0" in result.text
-
-
 def test_step_limit_stops_a_looping_model(api: ExpenseClient) -> None:
     loop = [tool_calls(call("list_categories", f"c{n}")) for n in range(3)]
     model = ScriptedModel(*loop)
@@ -145,6 +107,17 @@ def test_huge_tool_results_are_cut(api: ExpenseClient, monkeypatch: pytest.Monke
     assert len(result.text) == MAX_TOOL_RESULT_CHARS
 
 
+def test_recent_keeps_whole_turns() -> None:
+    from automation.agent import recent
+
+    turn = [HumanMessage("q"), tool_calls(call("list_categories")),
+            ToolMessage("{}", tool_call_id="c1"), AIMessage("a")]  # fmt: skip
+    history = turn * 3  # 12 messages, a question every 4
+    assert recent(history, 12) == history
+    assert recent(history, 6) == turn  # not 6: a cut at 6 would orphan a tool result
+    assert recent(history, 2) == turn  # the latest question is always sent whole
+
+
 def test_conversation_history_carries_over(api: ExpenseClient) -> None:
     model = ScriptedModel(AIMessage("First answer."), AIMessage("Second answer."))
     agent = build_agent(model, api, today=lambda: TODAY)
@@ -155,9 +128,10 @@ def test_conversation_history_carries_over(api: ExpenseClient) -> None:
 
 def test_graph_shape(api: ExpenseClient) -> None:
     graph = build_agent(ScriptedModel(), api).get_graph()
-    assert set(graph.nodes) == {"__start__", "model", "tools", "give_up", "__end__"}
+    assert set(graph.nodes) == {"__start__", "model", "approval", "tools", "give_up", "__end__"}
     edges = {(e.source, e.target) for e in graph.edges}
     expected = {("__start__", "model"), ("model", "tools"), ("tools", "model"),
+                ("model", "approval"), ("approval", "tools"),
                 ("model", "give_up"), ("give_up", "__end__"), ("model", "__end__")}  # fmt: skip
     assert expected <= edges
 

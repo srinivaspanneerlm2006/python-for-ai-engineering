@@ -1,7 +1,9 @@
 """Command line for the agent and its tools.
 
-    automation ask "How much did I spend on food this month?"     one question (M2)
-    automation chat                                               a conversation (M2)
+    automation ask "How much did I spend on food this month?"     one question
+    automation chat [--thread NAME]                               a conversation
+        Conversations are saved in PostgreSQL (docker compose up -d): the same --thread
+        continues later, even after a restart, including an approval left waiting.
 
     automation tools                       list the tools (read / WRITE) and their arguments
     automation call find_transactions '{"month": "2026-12", "sort": "largest"}'
@@ -16,12 +18,15 @@ import argparse
 import json
 import sys
 from collections.abc import Callable
+from typing import Any
 
-from langchain_core.messages import AnyMessage, HumanMessage, ToolMessage
+import psycopg
+from langgraph.checkpoint.base import BaseCheckpointSaver
 
-from automation.agent import ChatModel, answer_text, build_agent
+from automation.agent import Approval, ChatModel, Conversation, Turn, build_agent
 from automation.config import Settings
 from automation.expense_client import ApiError, ExpenseClient, make_http
+from automation.memory import checkpointer
 from automation.model import build_model
 from automation.tools import TOOLS, ToolArgsError, call_tool, preview
 
@@ -36,7 +41,9 @@ def build_parser() -> argparse.ArgumentParser:
     call.add_argument("--yes", action="store_true", help="run a write tool without asking")
     one = commands.add_parser("ask", help="ask the agent one question")
     one.add_argument("question")
-    commands.add_parser("chat", help="talk to the agent (empty line or Ctrl+D ends)")
+    chat = commands.add_parser("chat", help="talk to the agent (empty line or Ctrl+D ends)")
+    for sub in (one, chat):
+        sub.add_argument("--thread", default="cli", help="conversation name (default: cli)")
     return parser
 
 
@@ -46,25 +53,26 @@ def main(argv: list[str] | None = None, ask: Callable[[str], str] = input) -> in
         return show_tools()
     try:
         if args.command in ("ask", "chat"):
-            return talk(args, Settings(), ask, build_model)
+            settings = Settings()
+            model = build_model(settings)  # first: a missing key fails before anything else
+            with checkpointer(settings) as saver:
+                return talk(args, settings, ask, model, saver)
         return run_call(args, Settings(), ask)
-    except (ApiError, ToolArgsError, ValueError, RuntimeError) as error:
+    except (ApiError, ToolArgsError, ValueError, RuntimeError, psycopg.OperationalError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
 
 
 def talk(
     args: argparse.Namespace, settings: Settings, ask: Callable[[str], str],
-    make_model: Callable[[Settings], ChatModel],
+    model: ChatModel, saver: BaseCheckpointSaver[Any],
 ) -> int:  # fmt: skip
-    model = make_model(settings)  # first: a missing key fails before any login
-
-    def approve(tool: str, sentence: str) -> bool:
-        print(f"\n  ✋ {sentence}")
-        return ask("  Approve? [y/N] ").strip().lower() in ("y", "yes")
-
-    agent = build_agent(model, client(settings), approve, settings.agent_max_steps)
-    history: list[AnyMessage] = []
+    agent = build_agent(model, client(settings), saver, settings.agent_max_steps)
+    conversation = Conversation(agent, args.thread)
+    waiting = conversation.pending()
+    if waiting is not None:  # left open by an earlier run (or a crash): settle it first
+        print(f"(an approval from earlier is still waiting in thread {args.thread!r})")
+        show(conversation.decide(confirm(waiting, ask)), conversation, ask)
     questions = [args.question] if args.command == "ask" else None
     while True:
         if questions is not None:
@@ -78,12 +86,19 @@ def talk(
                 question = ""
             if not question:
                 return 0
-        state = agent.invoke({"messages": [*history, HumanMessage(question)], "steps": 0})
-        history = state["messages"]
-        for message in state["messages"][-12:]:
-            if isinstance(message, ToolMessage) and message.status == "error":
-                print(f"  (tool {message.name}: {message.text[:160]})")
-        print(f"\nagent> {answer_text(state)}")
+        show(conversation.ask(question), conversation, ask)
+
+
+def show(turn: Turn, conversation: Conversation, ask: Callable[[str], str]) -> None:
+    """Print the answer; while the graph waits for an approval, ask and resume."""
+    while turn.pending is not None:
+        turn = conversation.decide(confirm(turn.pending, ask))
+    print(f"\nagent> {turn.answer}")
+
+
+def confirm(waiting: Approval, ask: Callable[[str], str]) -> bool:
+    print(f"\n  ✋ {waiting.preview}")
+    return ask("  Approve? [y/N] ").strip().lower() in ("y", "yes")
 
 
 def show_tools() -> int:

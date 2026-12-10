@@ -1,11 +1,13 @@
 """The CLI: list tools, call reads, and writes only after a yes."""
 
+from collections.abc import Iterator
 from typing import Any
 
 import pytest
 
 from automation import cli
 from automation.expense_client import ExpenseClient
+from automation.tools import call_tool
 
 
 @pytest.fixture
@@ -76,9 +78,27 @@ def test_wrong_password_stops_with_exit_2(
     assert code == 2 and "refused the agent's login" in out and "Expense API refused:" not in out
 
 
-def test_ask_and_chat_with_a_scripted_model(
-    use_api: ExpenseClient, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+@pytest.fixture
+def memory(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """chat / ask with an in-memory checkpointer (Postgres has its own test)."""
+    from contextlib import contextmanager
+
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    saver = InMemorySaver()
+
+    @contextmanager
+    def fake(settings: Any) -> Iterator[InMemorySaver]:
+        yield saver
+
+    monkeypatch.setattr(cli, "checkpointer", fake)
+    return saver
+
+
+def test_chat_asks_before_a_write_and_remembers(
+    use_api: ExpenseClient, memory: Any, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
     from langchain_core.messages import AIMessage
     from scripted import ScriptedModel, call, tool_calls
 
@@ -95,3 +115,29 @@ def test_ask_and_chat_with_a_scripted_model(
     assert "✋ Add expense ₹60.00 · food" in out
     assert "agent> Added ₹60.00 for food." in out and "agent> You have one transaction." in out
     assert len(model.seen[2]) > len(model.seen[0])  # the 2nd question saw the 1st turn
+    assert call_tool(use_api, "find_transactions", {}).content["total"] == 1
+
+
+def test_a_waiting_approval_is_settled_first_in_the_next_run(
+    use_api: ExpenseClient, memory: Any, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    from langchain_core.messages import AIMessage
+    from scripted import ScriptedModel, call, tool_calls
+
+    model = ScriptedModel(
+        tool_calls(call("add_transaction", kind="expense", amount=75, category="food")),
+        AIMessage("Not added."),
+    )
+    monkeypatch.setattr(cli, "build_model", lambda settings: model)
+
+    def gone(prompt: str) -> str:
+        raise KeyboardInterrupt  # the person closes the terminal at the question
+
+    with pytest.raises(KeyboardInterrupt):
+        cli.main(["ask", "add 75 food", "--thread", "t1"], ask=gone)
+    later = iter(["n", ""])
+    code = cli.main(["chat", "--thread", "t1"], ask=lambda prompt: next(later))
+    out = capsys.readouterr().out
+    assert code == 0 and "still waiting in thread 't1'" in out and "agent> Not added." in out
+    assert call_tool(use_api, "find_transactions", {}).content["total"] == 0
