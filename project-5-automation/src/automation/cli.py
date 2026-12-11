@@ -6,6 +6,8 @@
         continues later, even after a restart, including an approval left waiting.
 
     automation bot                         the Telegram bot (TELEGRAM_BOT_TOKEN, allowed ids)
+    automation eval-agent --yes            run the agent eval set with Gemini (costs money)
+    automation usage [--days 30]           model calls, tokens and cost
     automation digest [--dry-run]          the weekly research digest (see deploy/ for the timer)
 
     automation tools                       list the tools (read / WRITE) and their arguments
@@ -22,12 +24,14 @@ import json
 import logging
 import sys
 from collections.abc import Callable
-from datetime import datetime
+from datetime import date, datetime
+from pathlib import Path
 from typing import Any
 
 import psycopg
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
+from automation import agent_eval
 from automation.agent import Approval, ChatModel, Conversation, Turn, build_agent
 from automation.bot import Bot, run
 from automation.config import Settings
@@ -38,6 +42,7 @@ from automation.model import build_model, chat_model
 from automation.telegram import TelegramApi
 from automation.telegram import make_http as make_telegram_http
 from automation.tools import TOOLS, ToolArgsError, call_tool, preview
+from automation.usage import MeteredModel, UsageLog, UsageSink, report, tokens
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -52,6 +57,12 @@ def build_parser() -> argparse.ArgumentParser:
     one.add_argument("question")
     chat = commands.add_parser("chat", help="talk to the agent (empty line or Ctrl+D ends)")
     commands.add_parser("bot", help="run the Telegram bot (Ctrl+C stops)")
+    ev = commands.add_parser("eval-agent", help="score the agent on eval/agent_cases.jsonl")
+    ev.add_argument("--yes", action="store_true", help="really call Gemini (it costs money)")
+    ev.add_argument("--only", help="run only cases whose id contains this text")
+    ev.add_argument("--save", type=Path, help="write each result as a JSON line here")
+    use = commands.add_parser("usage", help="model calls, tokens and cost per day")
+    use.add_argument("--days", type=int, default=30)
     dig = commands.add_parser("digest", help="scrape, ingest, summarize, send the digest")
     dig.add_argument("--dry-run", action="store_true", help="print it; send and record nothing")
     dig.add_argument("--no-scrape", action="store_true", help="skip Project 2 (no network)")
@@ -71,13 +82,17 @@ def main(argv: list[str] | None = None, ask: Callable[[str], str] = input) -> in
     if args.command == "tools":
         return show_tools()
     try:
+        if args.command == "eval-agent":
+            return eval_agent(args, Settings())
+        if args.command == "usage":
+            return show_usage(args, Settings())
         if args.command == "bot":
             return run_bot(Settings())
         if args.command == "digest":
             return run_digest(args, Settings())
         if args.command in ("ask", "chat"):
             settings = Settings()
-            model = build_model(settings)  # first: a missing key fails before anything else
+            model = metered(build_model(settings), settings, args.command)  # key first
             with checkpointer(settings) as saver:
                 return talk(args, settings, ask, model, saver)
         return run_call(args, Settings(), ask)
@@ -132,7 +147,7 @@ def run_bot(settings: Settings) -> int:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
-    model = build_model(settings)
+    model = metered(build_model(settings), settings, "bot")
     telegram = TelegramApi(make_telegram_http(), settings.telegram_bot_token)
     with checkpointer(settings) as saver:
         agent = build_agent(model, client(settings), saver, settings.agent_max_steps)
@@ -150,7 +165,12 @@ def run_digest(args: argparse.Namespace, settings: Settings) -> int:
     without an Expense API account there are no budgets; --dry-run needs no Telegram."""
     summarizer: Summarizer = FirstSentence()
     if settings.gemini_api_key is not None:
-        summarizer = ModelSummarizer(chat_model(settings))
+        sink = usage_sink(settings)
+
+        def count(raw: Any) -> None:
+            sink.record("digest", settings.agent_model, *tokens(raw))
+
+        summarizer = ModelSummarizer(chat_model(settings), count)
     api = None
     if settings.expense_api_email is not None and settings.expense_api_password is not None:
         api = client(settings)
@@ -175,6 +195,51 @@ def run_digest(args: argparse.Namespace, settings: Settings) -> int:
         print(f"  {'ok  ' if step.ok else 'FAIL'} {step.name}: {step.detail}")
     sent = next((s for s in digest.steps if s.name == "send"), None)
     return 0 if args.dry_run or (sent is not None and sent.ok) else 1
+
+
+def usage_sink(settings: Settings) -> UsageSink:
+    """Where token counts go: the Postgres table; if it is unreachable, only the log."""
+    try:
+        return UsageLog(settings.conninfo())
+    except (RuntimeError, psycopg.Error) as error:
+        logging.getLogger(__name__).warning("usage not recorded in the database: %s", error)
+        return LogOnly()
+
+
+class LogOnly:
+    def record(self, purpose: str, model: str, input_tokens: int, output_tokens: int) -> None:
+        logging.getLogger("automation.usage").info(
+            "usage %s %s: tokens in=%s out=%s", purpose, model, input_tokens, output_tokens
+        )
+
+
+def metered(model: ChatModel, settings: Settings, purpose: str) -> ChatModel:
+    return MeteredModel(model, usage_sink(settings), purpose, settings.agent_model)
+
+
+def show_usage(args: argparse.Namespace, settings: Settings) -> int:
+    totals = UsageLog(settings.conninfo()).totals(args.days)
+    print(f"Model usage, last {args.days} days")
+    print(report(totals, settings.price_input_per_m, settings.price_output_per_m))
+    return 0
+
+
+def eval_agent(args: argparse.Namespace, settings: Settings) -> int:
+    cases = [c for c in agent_eval.load_cases() if not args.only or args.only in c.id]
+    problems = agent_eval.validate_names(cases)
+    if problems:
+        raise ValueError("eval file: " + "; ".join(problems))
+    if not args.yes:
+        print(f"{len(cases)} cases, each a few Gemini calls ({settings.agent_model}): this "
+              "costs money. Run again with --yes.")  # fmt: skip
+        return 1
+    model = metered(build_model(settings), settings, "eval")
+    results = agent_eval.run_all(cases, lambda case: model, date.today(),
+                                 lambda r: print(agent_eval.show(r), flush=True))  # fmt: skip
+    print(agent_eval.summary(results))
+    if args.save:
+        agent_eval.dump(results, args.save)
+    return 0 if all(r.passed for r in results) else 1
 
 
 def show_tools() -> int:

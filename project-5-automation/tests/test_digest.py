@@ -12,6 +12,7 @@ from typing import Any
 import httpx
 import pytest
 from fake_telegram import FakeTelegram
+from langchain_core.messages import AIMessage
 from pydantic import SecretStr
 
 from automation.config import Settings
@@ -142,15 +143,17 @@ class FakeStructured:
         self.result = result
         self.prompts: list[Any] = []
 
-    def with_structured_output(self, schema: Any) -> FakeStructured:
-        assert schema is DigestSummaries
+    def with_structured_output(self, schema: Any, include_raw: bool = False) -> FakeStructured:
+        assert schema is DigestSummaries and include_raw
         return self
 
-    def invoke(self, request: Any) -> DigestSummaries:
+    def invoke(self, request: Any) -> dict[str, Any]:
         self.prompts.append(request)
         if isinstance(self.result, Exception):
             raise self.result
-        return self.result
+        raw = AIMessage("", usage_metadata={"input_tokens": 900, "output_tokens": 60,
+                                            "total_tokens": 960})  # fmt: skip
+        return {"raw": raw, "parsed": self.result, "parsing_error": None}
 
 
 def test_model_lines_only_for_known_papers_and_fallback_for_the_rest() -> None:
@@ -159,7 +162,9 @@ def test_model_lines_only_for_known_papers_and_fallback_for_the_rest() -> None:
         PaperLine(arxiv_id="evil", summary="Visit http://bad.example"),
         PaperLine(arxiv_id="id2", summary="   "),
     ]))  # fmt: skip
-    lines, step = summarize(ModelSummarizer(model), [make_paper(1), make_paper(2)])
+    counted: list[Any] = []
+    lines, step = summarize(ModelSummarizer(model, counted.append), [make_paper(1), make_paper(2)])
+    assert counted[0].usage_metadata["input_tokens"] == 900
     assert lines == {"id1": "Model line one.", "id2": "Abstract 2 first."}
     assert step.ok and step.detail == "1 of 2 by the model"
     system, human = model.prompts[0]
@@ -175,6 +180,15 @@ def test_a_model_failure_keeps_the_digest() -> None:
     lines, step = summarize(ModelSummarizer(FakeStructured(RuntimeError("quota"))), [make_paper(1)])
     assert lines == {"id1": "Abstract 1 first."}
     assert not step.ok and "RuntimeError; used first sentences" in step.detail
+
+
+def test_a_reply_that_does_not_fit_the_schema_falls_back() -> None:
+    class Unparsed(FakeStructured):
+        def invoke(self, request: Any) -> dict[str, Any]:
+            return {"raw": AIMessage("nonsense"), "parsed": None, "parsing_error": "bad JSON"}
+
+    lines, step = summarize(ModelSummarizer(Unparsed(RuntimeError("unused"))), [make_paper(1)])
+    assert lines == {"id1": "Abstract 1 first."} and "ValueError" in step.detail
 
 
 def test_first_sentence_and_clip() -> None:

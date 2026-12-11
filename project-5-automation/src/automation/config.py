@@ -1,6 +1,7 @@
 """Settings from the environment / .env (git-ignored). Secrets are SecretStr: printing
 the settings or an error shows '**********', never the value."""
 
+from decimal import Decimal
 from pathlib import Path
 from typing import Annotated
 
@@ -69,6 +70,11 @@ class Settings(BaseSettings):
     @property
     def scraper_db(self) -> Path:
         return self.project2_dir / "data" / "scraper.db"
+
+    # M6 cost: current USD prices per 1M tokens for AGENT_MODEL (check the Gemini pricing
+    # page); unset = `automation usage` shows tokens only.
+    price_input_per_m: Decimal | None = Field(None, ge=0)
+    price_output_per_m: Decimal | None = Field(None, ge=0)
 
     def conninfo(self, database: str | None = None) -> str:
         """libpq connection string; make_conninfo quotes the password safely."""

@@ -1,6 +1,6 @@
 [project]
 name = "automation"
-version = "0.1.0"
+version = "1.0.0"
 description = "AI automation: a LangGraph agent over the Expense API and a research digest, on Telegram (Project 5)"
 readme = "README.md"
 requires-python = ">=3.14"
@@ -45,3 +45,9 @@ plugins = ["pydantic.mypy"]
 
 [tool.uv.sources]
 expense-api = { path = "../project-3-expense-api", editable = true }
+
+[[tool.mypy.overrides]]
+# Project 3 is a dev-only dependency (tests and the agent eval) without a py.typed marker
+module = ["expense_api", "expense_api.*"]
+ignore_missing_imports = true
+follow_untyped_imports = true

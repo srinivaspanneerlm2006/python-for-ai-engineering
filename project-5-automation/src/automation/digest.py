@@ -165,14 +165,21 @@ class ModelSummarizer:
 
     label = "the model"
 
-    def __init__(self, model: Any) -> None:
-        self.structured = model.with_structured_output(DigestSummaries)
+    def __init__(self, model: Any, on_usage: Callable[[Any], None] | None = None) -> None:
+        # include_raw: we also get the raw AIMessage, which carries the token counts
+        self.structured = model.with_structured_output(DigestSummaries, include_raw=True)
+        self.on_usage = on_usage
 
     def summarize(self, papers: Sequence[Paper]) -> dict[str, str]:
         items = [{"arxiv_id": p.arxiv_id, "title": p.title, "abstract": p.abstract[:3000]}
                  for p in papers]  # fmt: skip
         request = [("system", SUMMARY_PROMPT), ("human", json.dumps(items, ensure_ascii=False))]
-        result = self.structured.invoke(request)
+        answer = self.structured.invoke(request)
+        if self.on_usage is not None:
+            self.on_usage(answer["raw"])
+        result = answer["parsed"]
+        if not isinstance(result, DigestSummaries):  # the reply did not fit the schema
+            raise ValueError(f"unusable summaries: {answer.get('parsing_error')}")
         known = {p.arxiv_id for p in papers}
         # only ids we asked about; the model cannot add papers or links
         return {line.arxiv_id: clip(line.summary) for line in result.papers

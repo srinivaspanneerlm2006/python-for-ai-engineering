@@ -1,0 +1,98 @@
+# Continuous Integration for Project 5 (AI Automation System). Same shape as Projects 3/4:
+#   check : locked install, lint, types, every test (Project 3's real app in memory, a real
+#           PostgreSQL for the checkpointer / usage / digest-run tests)
+#   image : build the Docker image and check it like a user would
+# Never calls Gemini or Telegram: tests use a scripted model and a fake Telegram.
+name: AI Automation System
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "project-5-automation/**"
+      - "project-3-expense-api/**" # the agent's tools are contract-tested against it
+      - ".github/workflows/automation.yml"
+  pull_request:
+    paths:
+      - "project-5-automation/**"
+      - "project-3-expense-api/**"
+      - ".github/workflows/automation.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: automation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: project-5-automation
+
+    services:
+      postgres: # alive only while this job runs
+        image: postgres:18
+        env:
+          POSTGRES_USER: automation
+          # Not a real secret: a disposable database on a disposable machine.
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: automation
+        ports: ["5436:5432"] # the laptop's port, so Settings' default works
+        options: >-
+          --health-cmd "pg_isready -U automation -d automation"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+
+    env:
+      POSTGRES_PASSWORD: ci-only-password
+      REQUIRE_POSTGRES: "1" # missing database = FAIL, never a silent skip
+
+    steps:
+      - uses: actions/checkout@v7 # the whole repo: Project 3 is a path dependency
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: project-5-automation/uv.lock
+
+      - name: Install exactly the locked versions
+        run: uv sync --locked
+
+      - name: Lint and format
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+
+      - name: Type check
+        run: uv run mypy
+
+      - name: Tests (scripted model, fake Telegram, real Project 3 app, real PostgreSQL)
+        run: uv run pytest -q
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: project-5-automation
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the image (only this folder is the build context)
+        run: docker build -t automation:ci .
+
+      - name: Smoke test
+        run: |
+          # output to a file first: `| grep -q` stops reading early, docker gets a broken
+          # pipe, and with GitHub's `bash -eo pipefail` that fails the step
+          docker run --rm --read-only automation:ci tools > tools.txt
+          grep -q "WRITE delete_transaction" tools.txt
+          # no token: refuses to start, with the reason, and exit code 2
+          set +e; out=$(docker run --rm --read-only automation:ci bot 2>&1); code=$?; set -e
+          echo "$out"; test "$code" = 2; echo "$out" | grep -q "TELEGRAM_BOT_TOKEN is not set"
+          test "$(docker run --rm --entrypoint id automation:ci -u)" = 10001 # not root
+          # dev-only code is not installed in the image
+          ! docker run --rm --entrypoint python automation:ci -c "import expense_api"

@@ -10,7 +10,7 @@ type hints, tests, linting and documentation.
 | 2 | [Professional Web Scraper](project-2-web-scraper/) | HTTP, HTML parsing, retries, rate limits, data pipelines | ✅ Done |
 | 3 | [Expense API](project-3-expense-api/) | FastAPI, the Project 1 domain exposed as an API, auth, PostgreSQL | ✅ Done |
 | 4 | [AI Document Assistant (RAG)](project-4-doc-assistant/) | Document loading, embeddings, retrieval, LLM answers with sources | ✅ v1.0.0 (Gemini run pending key) |
-| 5 | [AI Automation System](project-5-automation/) | LangGraph agent (Gemini) over the Project 3 API, approvals on Telegram, research digest | 🚧 M5 of 6 done |
+| 5 | [AI Automation System](project-5-automation/) | LangGraph agent (Gemini) over the Project 3 API, approvals on Telegram, research digest | ✅ v1.0.0 (Gemini/Telegram run pending keys) |
 
 ## Project 1: Expense Tracker
 

@@ -1,4 +1,6 @@
-# PostgreSQL for the agent's conversations and waiting approvals:  docker compose up -d
+# PostgreSQL for the agent's conversations, approvals, usage and digest runs:
+#   docker compose up -d                       (just the database, port 5436)
+#   docker compose --profile bot up -d --build (database + the Telegram bot)
 # Values come from .env (git-ignored). Copy .env.example to .env first.
 services:
   db:
@@ -17,6 +19,22 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+    restart: unless-stopped
+
+  bot:
+    profiles: [bot] # only with --profile bot: the database alone is the default
+    build: .
+    image: automation:latest
+    env_file: .env
+    # The host's network (Linux): the Expense API (127.0.0.1:8080) and this database
+    # (127.0.0.1:5436) are reachable exactly as from the laptop. The bot only makes
+    # outgoing connections (Telegram long polling); it opens no port.
+    network_mode: host
+    depends_on:
+      db:
+        condition: service_healthy
+    read_only: true # nothing in the container is written; state lives in Postgres
+    stop_signal: SIGINT # the bot's Ctrl+C path: "stopped", clean exit
     restart: unless-stopped
 
 volumes:

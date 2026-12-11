@@ -25,11 +25,13 @@ You are my Python engineering mentor and implementation assistant.
 - Gemini and Telegram have not been called live yet (no key / token): first real runs = `automation chat`, then `automation bot`.
 - Bot: only TELEGRAM_ALLOWED_USER_IDS, only private chats; a button press counts only if its call id is the one waiting. Never log request URLs (the bot token is in them).
 - Digest: Projects 2 and 4 only through their own commands (subprocess, argument list, never shell=True); Project 2's SQLite only read-only. "New papers" = since the last SENT digest. Do not install the systemd timer for the user: they run deploy/install-timer.sh.
+- `eval-agent` with Gemini costs money: it refuses without --yes; keep that guard. It runs on a sandbox Expense API, never the real one. Record the first real pass rate in the README.
+- Every model call goes through MeteredModel (usage.py); tests use the autouse in-memory usage sink, never the real database.
 - Money is Decimal; float tool arguments go through str() first.
 - Secrets only in `.env` (git-ignored); variables documented in `.env.example`.
 - Do not run `uv init` here: /home/blackman/pyproject.toml is a uv workspace.
 - Project 3 is a dev dependency (path, editable): tests run its real app in memory.
-- Commands: `uv run pytest`, `uv run ruff check .`, `uv run ruff format .`, `uv run mypy`, `uv run automation ask|chat|bot|digest|tools|call`, `docker compose up -d` (Postgres on 5436)
+- Commands: `uv run pytest`, `uv run ruff check .`, `uv run ruff format .`, `uv run mypy`, `uv run automation ask|chat|bot|digest|eval-agent|usage|tools|call`, `docker compose --profile bot up -d --build`, `docker compose up -d` (Postgres on 5436)
 
 ## Milestones
 - [x] M1 Tools: typed Expense API client, read/write tools with Pydantic args, previews, contract tests against Project 3
@@ -37,4 +39,4 @@ You are my Python engineering mentor and implementation assistant.
 - [x] M3 Approvals + memory: interrupt before writes, Postgres checkpointer, threads, resume
 - [x] M4 Telegram: bot, approve/reject buttons, allowed users only
 - [x] M5 Research digest: P2 scrape -> P4 ingest -> summaries + budget status -> Telegram, weekly schedule
-- [ ] M6 Quality + ship: agent eval set, cost logging, CI, Docker, README
+- [x] M6 Quality + ship: agent eval set, cost logging, CI, Docker, README

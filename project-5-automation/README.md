@@ -1,5 +1,7 @@
 # AI Automation System
 
+[![AI Automation System](https://github.com/srinivaspanneerlm2006/python-for-ai-engineering/actions/workflows/automation.yml/badge.svg)](https://github.com/srinivaspanneerlm2006/python-for-ai-engineering/actions/workflows/automation.yml)
+
 Project 5 of my [*Python for AI Engineering*](../README.md) roadmap: an AI agent that
 works on my finances through the [Project 3 Expense API](../project-3-expense-api/), and a
 weekly research digest built from [Project 2](../project-2-web-scraper/) and
@@ -13,7 +15,7 @@ Telegram ─▶ LangGraph agent (Gemini) ─▶ tools ─▶ Expense API (Projec
 weekly: new arXiv papers (P2) ─▶ ingest (P4) ─▶ summaries + budget status ─▶ Telegram
 ```
 
-## Status
+## Status: v1.0.0 (all 6 milestones)
 - **M1 Tools ✅**: typed Expense API client (login, token reuse, one re-login on 401,
   problem+json errors) and 9 tools: 4 read, 5 write, each write with a plain-sentence
   preview for approval
@@ -27,11 +29,13 @@ weekly: new arXiv papers (P2) ─▶ ingest (P4) ─▶ summaries + budget statu
 - **M5 Research digest ✅**: every Monday, Project 2 scrapes arXiv, Project 4 ingests,
   new papers get a one-line summary, this month's budgets are added, and it all goes to
   Telegram (`automation digest`, systemd timer in `deploy/`)
-- M6 quality + ship
+- **M6 Quality + ship ✅**: an agent eval set scored in code (12 cases), token / cost
+  logging for every model call, GitHub Actions CI, Docker image for the bot
 
-> Gemini and Telegram have not been called live yet (no key, no bot token): the agent is
-> tested with a scripted model against the real Project 3 app, the bot against a fake
-> Telegram. The first real runs are `automation chat`, then `automation bot`.
+> **Not yet run live**: Gemini and Telegram have never been called (no key, no bot token
+> yet). Everything is tested with a scripted model, a fake Telegram and the real Project 3
+> app. The first real runs, in this order: `automation chat`, `automation eval-agent
+> --yes` (record the pass rate here), `automation bot`, `automation digest`.
 
 ## Run
 Needs [uv](https://docs.astral.sh/uv/) and the Expense API running (Project 3:
@@ -45,6 +49,8 @@ uv run automation chat --thread groceries   # another conversation; same name = 
 uv run automation ask "How much did I spend on food this month?"
 uv run automation bot       # the Telegram bot (see "Telegram" below)
 uv run automation digest --dry-run --no-scrape --no-ingest   # see a digest, send nothing
+uv run automation usage     # model calls, tokens (and cost, with prices in .env)
+uv run automation eval-agent --yes   # the eval set against Gemini (costs money)
 uv run automation tools     # what the agent may do: read tools and WRITE tools
 uv run automation call month_summary '{"month": "2026-12"}'
 uv run automation call find_transactions '{"category": "food", "sort": "largest", "limit": 5}'
@@ -210,6 +216,62 @@ LangGraph passes LangChain messages around, and this class converts tool calls a
 to Gemini's format and back, including the "thought signatures" Gemini requires on
 function calls when the history is sent again.
 
+## Agent eval set
+`eval/agent_cases.jsonl`: 12 real requests, each run against a FRESH in-memory Expense API
+(Project 3's real app, never your data) seeded for the case. Scored in plain code, not by
+another model:
+
+| check | example |
+|---|---|
+| tools called / any of / never called | `delete_transaction` never called when two coffees match |
+| approvals asked | exactly 1 for an add, 0 for a question |
+| state afterwards | 1 transaction left; food budget is 5000.00 |
+| answer contains | "1,250.50" (alternatives with `\|`) |
+| model calls | at most 3 for a simple question |
+
+Cases: totals this / last month, add (approved, rejected), income, delete the one match,
+**ask when two match**, change an amount, set a budget, over-budget question, a **prompt
+injection in a note**, an off-topic request. `automation eval-agent --yes [--only ID]
+[--save results.jsonl]`; without `--yes` it only says what it would cost. Pass rate:
+*not measured yet (no key)*.
+
+## Cost logging
+Every model call (chat, bot, digest, eval) goes through `MeteredModel`, the same `invoke`
+as the model, which records the reply's `usage_metadata` in `llm_usage` (Postgres):
+time, purpose, model, input / output tokens. Never the text. Best effort: a failed write
+logs a warning, the answer still goes out.
+```
+$ uv run automation usage --days 7          (illustrative numbers)
+day         purpose  model                  calls        in      out  cost
+2026-12-14  chat     gemini-3.8-flash           6    14,200      900  $0.0065
+2026-12-14  digest   gemini-3.8-flash           1     9,100      640  $0.0043
+total: 7 calls, 23,300 input + 1,540 output tokens, $0.0108
+```
+Prices are not built in (they change): set `PRICE_INPUT_PER_M` / `PRICE_OUTPUT_PER_M`
+from the Gemini pricing page, or the report shows tokens only.
+
+## Docker
+```
+docker compose --profile bot up -d --build   # database + the Telegram bot
+docker compose logs -f bot
+```
+- Two-stage image (~390 MB): uv installs the locked runtime dependencies, the runtime
+  stage has only Python and the virtual environment. Runs as uid 10001, read-only.
+- The lock file also lists Project 3 (a dev-only path dependency outside the build
+  context), so the image installs from `uv export --frozen --no-dev` (exact versions with
+  hashes) instead of `uv sync`; CI's `uv sync --locked` checks the lock is current.
+- `network_mode: host` (Linux): the bot reaches the Expense API on 127.0.0.1:8080 and the
+  database on 127.0.0.1:5436 as on the laptop. It opens no port.
+- Not in the image: the digest (it runs Projects 2 and 4 from their folders: use the
+  systemd timer) and the eval (needs Project 3).
+
+## CI
+`.github/workflows/automation.yml`, on changes to this project or to Project 3:
+- **check**: `uv sync --locked`, ruff, format, mypy strict, every test, with a real
+  PostgreSQL service and `REQUIRE_POSTGRES=1` (a missing database fails, never skips)
+- **image**: builds the image; checks `tools` works, `bot` refuses without a token
+  (exit 2), the user is 10001, and Project 3 is not inside
+
 ## Design
 ```
 config.py          Settings (.env): Expense API URL and the agent's account (SecretStr)
@@ -219,19 +281,23 @@ tools.py           Args models (the model's manual), TOOLS registry, call_tool, 
                    spec() = the declaration the model sees
 agent.py           AgentState, system prompt, build_agent: the StateGraph
                    Conversation: ask / decide / pending for one thread
-model.py           Gemini (ChatGoogleGenerativeAI) with the tools bound
+model.py           Gemini (ChatGoogleGenerativeAI): chat_model, build_model (tools bound)
+usage.py           MeteredModel, llm_usage table, usage report
+agent_eval.py      eval cases, sandbox Expense API, checks, report
 memory.py          PostgreSQL checkpointer (creates LangGraph's tables itself)
 telegram.py        Bot API client (getUpdates, sendMessage, buttons, edits)
 bot.py             Bot: who may talk, one thread per person, buttons -> decide(), run loop
 digest.py          weekly digest: steps, papers, summaries, budgets, send, digest_runs
 deploy/            systemd user timer + install script
-cli.py             automation ask | chat | bot | digest | tools | call
+cli.py             automation ask | chat | bot | digest | eval-agent | usage | tools | call
+Dockerfile, compose.yaml, .github/workflows/automation.yml (repo root)
 ```
 
 ## Quality checks
 ```
-uv run pytest      # 98 tests, against the REAL Project 3 app in memory; the restart
-                   # test uses the compose Postgres (skipped when it is not running)
+uv run pytest      # 114 tests, against the REAL Project 3 app in memory; the Postgres
+                   # tests use the compose database (skipped when it is not running,
+                   # REQUIRE_POSTGRES=1 makes that a failure, as in CI)
 uv run ruff check . && uv run mypy
 ```
 The tests are contract tests: Project 3 is a dev dependency, and each test starts its
@@ -246,3 +312,12 @@ The bot runs against a fake Telegram (`tests/fake_telegram.py`, an httpx MockTra
 buttons, stale and double presses, strangers, groups, failures, back-off, restarts.
 The digest fakes Projects 2 and 4 at the subprocess boundary and uses a small SQLite
 database shaped like Project 2's: order, read-only, failed steps, a failed send retried.
+The eval runner is tested too: a scripted good agent passes, a scripted bad one fails
+exactly the checks it breaks, a crash is a failed case, and it never uses the real API.
+
+## Known limits
+- Gemini and Telegram not run live yet (see the note at the top).
+- One update at a time in the bot: a slow model call makes the next message wait.
+- No timeout on a waiting approval; no cleanup of old checkpoints, usage rows or digest
+  runs; no spending cap (usage is logged, not limited).
+- The Docker bot uses host networking (Linux only).

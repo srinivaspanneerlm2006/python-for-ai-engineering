@@ -5,6 +5,7 @@ are tested against the server code itself (a "contract test"). Starlette's TestC
 an httpx.Client, so ExpenseClient uses it exactly like a real HTTP connection.
 """
 
+import os
 from collections.abc import Iterator
 
 import psycopg
@@ -47,6 +48,8 @@ def pg_settings() -> Iterator[Settings]:
     try:
         admin = psycopg.connect(settings.conninfo(), autocommit=True, connect_timeout=3)
     except (RuntimeError, psycopg.OperationalError) as error:
+        if os.environ.get("REQUIRE_POSTGRES"):  # CI: a missing database is a failure
+            pytest.fail(f"PostgreSQL required but not available: {error}")
         pytest.skip(f"PostgreSQL not available: {error}")
     with admin:
         admin.execute("DROP DATABASE IF EXISTS automation_test WITH (FORCE)")
@@ -54,3 +57,21 @@ def pg_settings() -> Iterator[Settings]:
     yield settings
     with psycopg.connect(settings.conninfo(), autocommit=True) as admin:
         admin.execute("DROP DATABASE IF EXISTS automation_test WITH (FORCE)")
+
+
+class MemoryUsage:
+    def __init__(self) -> None:
+        self.rows: list[tuple[str, str, int, int]] = []
+
+    def record(self, purpose: str, model: str, input_tokens: int, output_tokens: int) -> None:
+        self.rows.append((purpose, model, input_tokens, output_tokens))
+
+
+@pytest.fixture(autouse=True)
+def usage(monkeypatch: pytest.MonkeyPatch) -> MemoryUsage:
+    """CLI tests must never write to the real database: usage goes to memory."""
+    from automation import cli
+
+    sink = MemoryUsage()
+    monkeypatch.setattr(cli, "usage_sink", lambda settings: sink)
+    return sink
