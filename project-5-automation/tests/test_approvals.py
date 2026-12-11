@@ -172,3 +172,43 @@ def test_a_waiting_approval_survives_a_restart(api: ExpenseClient, pg_settings: 
         assert total(api) == 0
         assert later.decide(True).answer == "Added." and total(api) == 1
         assert [m.type for m in later.messages()] == ["human", "ai", "tool", "ai"]
+
+
+def test_a_failed_turn_is_closed_so_the_next_question_does_not_redo_it(api: ExpenseClient) -> None:
+    """Seen live: "add 100 for snacks" failed (Gemini 503); the next question "what is my
+    total?" made the model add the snacks too. A failed turn now ends with a note."""
+    from langchain_core.exceptions import ModelError
+
+    from automation.agent import FAILED_TURN
+
+    def overloaded(messages: Any) -> AIMessage:
+        raise ModelError("503 high demand")
+
+    model = ScriptedModel(overloaded, AIMessage("You spent nothing yet."))
+    chat = conversation(model, api)
+    with pytest.raises(ModelError):
+        chat.ask("add 100 for snacks")
+    assert chat.pending() is None
+    assert chat.messages()[-1].content == FAILED_TURN
+
+    assert chat.ask("what is my total?").answer == "You spent nothing yet."
+    sent = [m.content for m in model.seen[1][1:]]  # without the system prompt
+    assert sent == ["add 100 for snacks", FAILED_TURN, "what is my total?"]
+
+
+def test_a_failure_after_a_tool_call_marks_the_call_not_done(api: ExpenseClient) -> None:
+    """A crash between a tool call and its result must not leave a tool call without an
+    answer: Gemini rejects such a history on the next turn."""
+    from langchain_core.exceptions import ModelError
+
+    def overloaded(messages: Any) -> AIMessage:
+        raise ModelError("503")
+
+    model = ScriptedModel(tool_calls(call("month_summary", "c1", month="2026-12")), overloaded,
+                          AIMessage("ok"))  # fmt: skip
+    chat = conversation(model, api)
+    with pytest.raises(ModelError):
+        chat.ask("summary please")
+    kinds = [type(m).__name__ for m in chat.messages()]
+    assert kinds == ["HumanMessage", "AIMessage", "ToolMessage", "AIMessage"]
+    assert chat.ask("hi").answer == "ok"

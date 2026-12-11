@@ -43,7 +43,14 @@ weekly: new arXiv papers (P2) ─▶ ingest (P4) ─▶ summaries + budget statu
 >   eval (~40 calls). On the free tier run `automation eval-agent --yes --save
 >   eval/results.jsonl` once a day: a 429 stops the run (it is not counted as a failed
 >   case), finished cases stay in the file, the next run does only the rest.
-> - Not yet run: `eval-agent --yes` (pass rate), `bot` (needs the Telegram token).
+> - **Agent eval, `gemini-3.5-flash-lite`: 12/12 cases passed (100%)**, 29 model calls, answers in `eval/results-lite.jsonl`
+>   (2026-12-11). Lite answers in about 1-8 s a call; `gemini-3.8-flash` took 3-15 s and
+>   often returned 503 "high demand" on the free tier, so `.env` now uses lite. The flash
+>   eval is still to run (its own daily quota). 12 short, clear cases: a smoke test of tool
+>   choice and approvals, not proof of quality on messy questions.
+> - `bot` ran live with Telegram: questions answered, the approve button saved a write.
+>   A slow model makes buttons expire (Telegram wants an answer within seconds, the bot
+>   handles one update at a time); a 503 now gets a clear "try again" reply.
 
 ## Run
 Needs [uv](https://docs.astral.sh/uv/) and the Expense API running (Project 3:

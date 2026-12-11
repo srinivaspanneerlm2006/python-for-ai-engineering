@@ -23,7 +23,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from langchain_core.exceptions import ModelRateLimitError
+from langchain_core.exceptions import ModelError, ModelRateLimitError
 
 from automation.agent import Agent, Approval, Conversation, PendingApproval, Turn
 from automation.expense_client import ApiLoginFailed, ApiUnavailable
@@ -141,6 +141,10 @@ class Bot:
             return Reply("I cannot log in to the Expense API. The owner has to check it.")
         except ModelRateLimitError:
             return Reply("The AI model is busy (rate limit). Please try again in a minute.")
+        except ModelError as error:  # e.g. 503 "high demand" after the SDK's own retries
+            log.warning("the model failed: %s", type(error).__name__)
+            return Reply("The AI model is not answering right now (Google says it is "
+                         "overloaded). Please try again in a minute.")  # fmt: skip
         except Exception:
             log.exception("the agent failed")
             return Reply("Something went wrong on my side. Please try again.")

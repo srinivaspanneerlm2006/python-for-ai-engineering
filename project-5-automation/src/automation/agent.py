@@ -225,6 +225,10 @@ class PendingApproval(RuntimeError):
     pass
 
 
+FAILED_TURN = ("(This request failed because of a technical error and was NOT done. "
+               "Do not do it now unless the user asks again.)")  # fmt: skip
+
+
 class Conversation:
     """One thread: its history and any waiting approval live in the checkpointer, so a
     new process (or the bot after a restart) continues it with the same thread id."""
@@ -247,6 +251,27 @@ class Conversation:
             raise PendingApproval("Nothing is waiting for approval in this conversation.")
         return self._run(Command(resume=approve))
 
+    def _close_failed_turn(self) -> None:
+        """A turn that crashed (model 503, API down) leaves the question in the thread with
+        no answer. The next question would then make the model do the OLD request too
+        (seen live: a failed "add 100 for snacks" came back later with "what is my total").
+        So the thread gets a closing note: every unanswered tool call is marked not done,
+        then an answer that says the request failed. Writes still need approval anyway."""
+        values = self.agent.get_state(self.config).values
+        messages = list(values.get("messages", [])) if values else []
+        if not messages:
+            return
+        answered = {m.tool_call_id for m in messages if isinstance(m, ToolMessage)}
+        last_ai = next((m for m in reversed(messages) if isinstance(m, AIMessage)), None)
+        notes: list[AnyMessage] = [
+            ToolMessage(json.dumps({"error": "not done: the request failed"}),
+                        tool_call_id=call["id"], name=call["name"])
+            for call in (last_ai.tool_calls if last_ai is not None else [])
+            if call["id"] not in answered
+        ]  # fmt: skip
+        notes.append(AIMessage(FAILED_TURN))
+        self.agent.update_state(self.config, {"messages": notes}, as_node="model")
+
     def pending(self) -> Approval | None:
         interrupts = self.agent.get_state(self.config).interrupts
         return Approval(**interrupts[0].value) if interrupts else None
@@ -256,7 +281,12 @@ class Conversation:
         return list(values.get("messages", [])) if values else []
 
     def _run(self, payload: object) -> Turn:
-        state = self.agent.invoke(payload, self.config)
+        try:
+            state = self.agent.invoke(payload, self.config)
+        except Exception:
+            self._close_failed_turn()
+            raise
+
         waiting = self.pending()
         if waiting is not None:
             return Turn("", waiting)

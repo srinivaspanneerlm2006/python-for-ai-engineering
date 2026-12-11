@@ -180,8 +180,23 @@ def test_a_rate_limit_is_explained_and_the_thread_recovers(api: ExpenseClient) -
     poll(bot, telegram)
     assert telegram.texts() == ["The AI model is busy (rate limit). Please try again in a minute.",
                                 "Back again."]  # fmt: skip
-    # the failed turn left the question in the thread; the next call still works
-    assert [m.text for m in model.seen[1][1:]] == ["first", "second"]
+    # the failed turn is closed with a "not done" note; the next question works
+    from automation.agent import FAILED_TURN
+
+    assert [m.text for m in model.seen[1][1:]] == ["first", FAILED_TURN, "second"]
+
+
+def test_an_overloaded_model_is_explained(api: ExpenseClient) -> None:
+    from langchain_core.exceptions import ModelError
+
+    def overloaded(messages: Any) -> AIMessage:
+        raise ModelError("503 UNAVAILABLE high demand")
+
+    bot, telegram = make_bot(ScriptedModel(overloaded), api)
+    telegram.message("hi")
+    poll(bot, telegram)
+    assert telegram.texts() == ["The AI model is not answering right now (Google says it is "
+                                "overloaded). Please try again in a minute."]  # fmt: skip
 
 
 def test_poll_moves_the_offset_past_every_update(api: ExpenseClient) -> None:
