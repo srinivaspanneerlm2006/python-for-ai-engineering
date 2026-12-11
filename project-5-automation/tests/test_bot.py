@@ -167,6 +167,23 @@ def test_agent_failures_become_messages(
     assert "model exploded" in caplog.text
 
 
+def test_a_rate_limit_is_explained_and_the_thread_recovers(api: ExpenseClient) -> None:
+    from langchain_core.exceptions import ModelRateLimitError
+
+    def limited(messages: Any) -> AIMessage:
+        raise ModelRateLimitError("429")
+
+    model = ScriptedModel(limited, AIMessage("Back again."))
+    bot, telegram = make_bot(model, api)
+    telegram.message("first")
+    telegram.message("second")
+    poll(bot, telegram)
+    assert telegram.texts() == ["The AI model is busy (rate limit). Please try again in a minute.",
+                                "Back again."]  # fmt: skip
+    # the failed turn left the question in the thread; the next call still works
+    assert [m.text for m in model.seen[1][1:]] == ["first", "second"]
+
+
 def test_poll_moves_the_offset_past_every_update(api: ExpenseClient) -> None:
     bot, telegram = make_bot(ScriptedModel(AIMessage("a")), api)
     telegram.message("one")

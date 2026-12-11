@@ -32,10 +32,16 @@ weekly: new arXiv papers (P2) ─▶ ingest (P4) ─▶ summaries + budget statu
 - **M6 Quality + ship ✅**: an agent eval set scored in code (12 cases), token / cost
   logging for every model call, GitHub Actions CI, Docker image for the bot
 
-> **Not yet run live**: Gemini and Telegram have never been called (no key, no bot token
-> yet). Everything is tested with a scripted model, a fake Telegram and the real Project 3
-> app. The first real runs, in this order: `automation chat`, `automation eval-agent
-> --yes` (record the pass rate here), `automation bot`, `automation digest`.
+> **First live run, 2026-12-11** (Gemini free tier, real Project 3 API):
+> - `ask` answered from the real data; an add with "y" saved ₹50, an add with "n" saved
+>   nothing and the agent said it was declined.
+> - `digest --dry-run`: Project 2 scraped 40 new papers, Project 4 embedded 75 chunks
+>   with Gemini, 8 papers listed, budgets from the API; summaries fell back to first
+>   sentences because the quota was used up (the step reported it, the digest went on).
+> - Free tier limits for `gemini-3.8-flash`: **5 requests per minute, 20 per day**. Set
+>   `GEMINI_REQUESTS_PER_MINUTE=5` (calls wait their turn); 20 a day is too few for the
+>   eval (~40 calls): it needs billing, or a day per half.
+> - Not yet run: `eval-agent --yes` (pass rate), `bot` (needs the Telegram token).
 
 ## Run
 Needs [uv](https://docs.astral.sh/uv/) and the Expense API running (Project 3:
@@ -316,7 +322,9 @@ The eval runner is tested too: a scripted good agent passes, a scripted bad one 
 exactly the checks it breaks, a crash is a failed case, and it never uses the real API.
 
 ## Known limits
-- Gemini and Telegram not run live yet (see the note at the top).
+- Telegram not run live yet; the agent eval not run against Gemini yet (see the top).
+- Gemini free tier: 20 requests a day per model; on 429 the CLI says so in one line, the
+  bot answers "busy, try again in a minute", the digest falls back to first sentences.
 - One update at a time in the bot: a slow model call makes the next message wait.
 - No timeout on a waiting approval; no cleanup of old checkpoints, usage rows or digest
   runs; no spending cap (usage is logged, not limited).

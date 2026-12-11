@@ -210,7 +210,9 @@ def _remove_budget(api: ExpenseClient, args: BudgetKey) -> Any:
 
 
 def rupees(amount: Decimal) -> str:
-    return f"₹{amount:,.2f}"
+    """₹1,250.50; a negative amount as -₹50.00 (not ₹-50.00)."""
+    sign = "-" if amount < 0 else ""
+    return f"{sign}₹{abs(amount):,.2f}"
 
 
 def _describe(t: Transaction) -> str:

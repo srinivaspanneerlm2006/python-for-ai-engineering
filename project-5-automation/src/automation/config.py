@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     agent_max_steps: int = Field(8, ge=1, le=30)  # model calls per question
     agent_timeout_seconds: float = Field(60, gt=0, le=600)
     agent_max_retries: int = Field(3, ge=0, le=10)
+    # Free tier: a few requests per minute per model (5 for gemini-3.8-flash). Set it and
+    # calls wait their turn instead of failing with 429. Empty = no pacing (paid tier).
+    gemini_requests_per_minute: float | None = Field(None, gt=0, le=10_000)
 
     # M3 conversations and waiting approvals are saved in PostgreSQL (LangGraph's
     # checkpointer), in this project's own container: docker compose up -d (port 5436).
@@ -92,6 +95,9 @@ class Settings(BaseSettings):
         "gemini_api_key",
         "postgres_password",
         "telegram_bot_token",
+        "price_input_per_m",
+        "gemini_requests_per_minute",
+        "price_output_per_m",
         mode="before",
     )
     @classmethod

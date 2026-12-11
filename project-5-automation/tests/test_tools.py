@@ -158,3 +158,13 @@ def test_results_are_compact_json(api: ExpenseClient) -> None:
     assert text == "[]"
     text = call_tool(api, "list_categories", {}).text()
     assert ", " not in text and ": " not in text
+
+
+def test_rupees_format() -> None:
+    from decimal import Decimal
+
+    from automation.tools import rupees
+
+    assert rupees(Decimal("1250.5")) == "₹1,250.50"
+    assert rupees(Decimal("-50")) == "-₹50.00"  # seen live as ₹-50.00 in a digest
+    assert rupees(Decimal("0")) == "₹0.00"

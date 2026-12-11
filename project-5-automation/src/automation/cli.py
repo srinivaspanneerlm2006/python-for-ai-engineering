@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 import psycopg
+from langchain_core.exceptions import ModelError, ModelRateLimitError
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from automation import agent_eval
@@ -96,6 +97,9 @@ def main(argv: list[str] | None = None, ask: Callable[[str], str] = input) -> in
             with checkpointer(settings) as saver:
                 return talk(args, settings, ask, model, saver)
         return run_call(args, Settings(), ask)
+    except ModelError as error:  # Gemini refused or failed: one clear line, no traceback
+        print(f"error: {model_problem(error)}", file=sys.stderr)
+        return 2
     except (ApiError, ToolArgsError, ValueError, RuntimeError, psycopg.OperationalError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
@@ -195,6 +199,15 @@ def run_digest(args: argparse.Namespace, settings: Settings) -> int:
         print(f"  {'ok  ' if step.ok else 'FAIL'} {step.name}: {step.detail}")
     sent = next((s for s in digest.steps if s.name == "send"), None)
     return 0 if args.dry_run or (sent is not None and sent.ok) else 1
+
+
+def model_problem(error: ModelError) -> str:
+    if isinstance(error, ModelRateLimitError):
+        return ("Gemini rate limit reached (the free tier allows a few requests per minute). "
+                "Wait a minute, or set GEMINI_REQUESTS_PER_MINUTE in .env so calls wait "
+                "their turn.")  # fmt: skip
+    first_line = str(error).splitlines()[0] if str(error) else ""
+    return f"Gemini failed ({type(error).__name__}): {first_line[:200]}"
 
 
 def usage_sink(settings: Settings) -> UsageSink:

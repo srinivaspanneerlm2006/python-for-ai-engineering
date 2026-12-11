@@ -23,6 +23,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from langchain_core.exceptions import ModelRateLimitError
+
 from automation.agent import Agent, Approval, Conversation, PendingApproval, Turn
 from automation.expense_client import ApiLoginFailed, ApiUnavailable
 from automation.telegram import TelegramApi, TelegramError
@@ -137,6 +139,8 @@ class Bot:
             return Reply("The Expense API is not reachable right now. Try again later.")
         except ApiLoginFailed:
             return Reply("I cannot log in to the Expense API. The owner has to check it.")
+        except ModelRateLimitError:
+            return Reply("The AI model is busy (rate limit). Please try again in a minute.")
         except Exception:
             log.exception("the agent failed")
             return Reply("Something went wrong on my side. Please try again.")

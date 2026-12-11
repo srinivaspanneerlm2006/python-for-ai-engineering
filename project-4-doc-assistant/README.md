@@ -76,16 +76,18 @@ models cannot be compared.
 | `hybrid` (default) | Reciprocal Rank Fusion: Σ 1/(60 + rank) | both | — |
 
 `eval/arxiv_questions.jsonl`: 28 questions about Project 2's papers, each with the paper(s)
-that answer it. Result so far, with the **offline fake embedder** (no Gemini key yet):
+that answer it. Measured 2026-12-11 (50 papers, 81 chunks):
 
-| mode | recall@5 | MRR |
-|---|---|---|
-| vector (fake) | 75% | 0.59 |
-| keyword | 96% | 0.88 |
-| hybrid (fake) | 93% | 0.80 |
+| mode | recall@5 | MRR | with the offline fake embedder |
+|---|---|---|---|
+| vector (`gemini-embedding-2`) | **100%** | **1.00** | 75% / 0.59 |
+| keyword | 96% | 0.88 | 96% / 0.88 (no embeddings) |
+| hybrid (default) | **100%** | **0.98** | 93% / 0.80 |
 
-Bag-of-words "vectors" pull hybrid below keyword alone; this must be measured again with
-Gemini embeddings before choosing the default. The questions were written after reading the
+With real embeddings, vector search alone ranks the right paper first for every question;
+hybrid keeps 100% recall and loses a little rank where keyword search disagrees. Hybrid
+stays the default: it is the safer choice for exact names and codes, which this small set
+barely tests. The questions were written after reading the
 abstracts, so they share words with them: a sanity check, not a neutral benchmark.
 
 ## Answers you can check
