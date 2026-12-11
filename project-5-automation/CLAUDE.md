@@ -22,7 +22,7 @@ You are my Python engineering mentor and implementation assistant.
 - The `approval` node only calls interrupt(); it must never write or call anything with side effects. A write runs in `tools` only when decisions[call_id] is True.
 - Postgres for this project: port 5436 (5433/5434/5435 belong to other projects: never touch them). Never `docker compose down -v`.
 - Tool errors the model can fix -> messages (ToolResult ok=False). Server down / login refused -> raised.
-- Gemini and Telegram have not been called live yet (no key / token): first real runs = `automation chat`, then `automation bot`.
+- Gemini ran live on 2026-12-11 (free tier: gemini-3.8-flash 5 requests/min, 20/day; `GEMINI_REQUESTS_PER_MINUTE=5` in .env). The user chose to stay on the free tier: run `eval-agent --yes --save eval/results.jsonl` once a day until all cases are done (a 429 stops the run, the next run continues). Telegram not run live yet (no token): first run = `automation bot`.
 - Bot: only TELEGRAM_ALLOWED_USER_IDS, only private chats; a button press counts only if its call id is the one waiting. Never log request URLs (the bot token is in them).
 - Digest: Projects 2 and 4 only through their own commands (subprocess, argument list, never shell=True); Project 2's SQLite only read-only. "New papers" = since the last SENT digest. Do not install the systemd timer for the user: they run deploy/install-timer.sh.
 - `eval-agent` with Gemini costs money: it refuses without --yes; keep that guard. It runs on a sandbox Expense API, never the real one. Record the first real pass rate in the README.

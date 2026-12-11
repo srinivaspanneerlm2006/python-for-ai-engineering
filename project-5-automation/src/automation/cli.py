@@ -61,7 +61,12 @@ def build_parser() -> argparse.ArgumentParser:
     ev = commands.add_parser("eval-agent", help="score the agent on eval/agent_cases.jsonl")
     ev.add_argument("--yes", action="store_true", help="really call Gemini (it costs money)")
     ev.add_argument("--only", help="run only cases whose id contains this text")
-    ev.add_argument("--save", type=Path, help="write each result as a JSON line here")
+    ev.add_argument(
+        "--save",
+        type=Path,
+        help="append each result as a JSON line here; cases already in the file are "
+        "skipped, so a run stopped by the quota continues next time",
+    )
     use = commands.add_parser("usage", help="model calls, tokens and cost per day")
     use.add_argument("--days", type=int, default=30)
     dig = commands.add_parser("digest", help="scrape, ingest, summarize, send the digest")
@@ -246,13 +251,33 @@ def eval_agent(args: argparse.Namespace, settings: Settings) -> int:
         print(f"{len(cases)} cases, each a few Gemini calls ({settings.agent_model}): this "
               "costs money. Run again with --yes.")  # fmt: skip
         return 1
+    done = {r["id"] for r in agent_eval.saved(args.save)} if args.save else set()
+    todo = [c for c in cases if c.id not in done]
+    if done:
+        print(f"{len(done)} case(s) already in {args.save}: running the other {len(todo)}")
+
+    def finished(result: agent_eval.Result) -> None:
+        print(agent_eval.show(result), flush=True)
+        if args.save:
+            agent_eval.append(result, args.save)
+
     model = metered(build_model(settings), settings, "eval")
-    results = agent_eval.run_all(cases, lambda case: model, date.today(),
-                                 lambda r: print(agent_eval.show(r), flush=True))  # fmt: skip
-    print(agent_eval.summary(results))
-    if args.save:
-        agent_eval.dump(results, args.save)
-    return 0 if all(r.passed for r in results) else 1
+    try:
+        results = agent_eval.run_all(todo, lambda case: model, date.today(), finished)
+    except ModelRateLimitError:
+        print("stopped: Gemini rate limit / daily quota reached. Finished cases are kept"
+              + (f" in {args.save}; run the same command later to continue." if args.save
+                 else "; use --save FILE next time to continue later."),
+              file=sys.stderr)  # fmt: skip
+        if not args.save:
+            return 2
+        results = []
+    if not args.save:
+        print(agent_eval.summary(results))
+        return 0 if all(r.passed for r in results) else 1
+    rows = [r for r in agent_eval.saved(args.save) if r["id"] in {c.id for c in cases}]
+    print(agent_eval.saved_summary(rows, len(cases)))
+    return 0 if len(rows) == len(cases) and all(r["passed"] for r in rows) else 1
 
 
 def show_tools() -> int:

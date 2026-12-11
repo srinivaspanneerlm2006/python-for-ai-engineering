@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import httpx
+from langchain_core.exceptions import ModelRateLimitError
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
@@ -141,6 +142,8 @@ def run_case(case: Case, model: ChatModel, today: date, max_steps: int = 8) -> R
                 result.approvals += 1
                 turn = chat.decide(case.approve)
             result.answer = turn.answer
+        except ModelRateLimitError:
+            raise  # the quota ran out: not the agent's fault, the run stops (see cli.eval_agent)
         except Exception as error:  # a crash is a failed case, not a failed eval run
             result.error = f"{type(error).__name__}: {error}"
         replies = [m for m in chat.messages() if isinstance(m, AIMessage)]
@@ -221,10 +224,26 @@ def validate_names(cases: Sequence[Case]) -> list[str]:
     return problems
 
 
-def dump(results: Sequence[Result], path: Path) -> None:
-    rows = [
-        {"id": r.case.id, "passed": r.passed, "failures": r.failures, "tools": r.tools,
-         "approvals": r.approvals, "error": r.error, "answer": r.answer}
-        for r in results
-    ]  # fmt: skip
-    path.write_text("\n".join(json.dumps(row, ensure_ascii=False) for row in rows) + "\n")
+def row(result: Result) -> dict[str, Any]:
+    return {"id": result.case.id, "passed": result.passed, "failures": result.failures,
+            "tools": result.tools, "approvals": result.approvals, "error": result.error,
+            "answer": result.answer}  # fmt: skip
+
+
+def append(result: Result, path: Path) -> None:
+    """One JSON line per finished case, written at once: a run stopped by the quota keeps
+    everything finished so far."""
+    with path.open("a", encoding="utf-8") as file:
+        file.write(json.dumps(row(result), ensure_ascii=False) + "\n")
+
+
+def saved(path: Path) -> list[dict[str, Any]]:
+    if not path.exists():
+        return []
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+
+
+def saved_summary(rows: Sequence[dict[str, Any]], total: int) -> str:
+    passed = sum(bool(r["passed"]) for r in rows)
+    head = f"{passed}/{len(rows)} cases passed ({passed / max(len(rows), 1):.0%})"
+    return head if len(rows) >= total else f"{head}; {total - len(rows)} of {total} not run yet"

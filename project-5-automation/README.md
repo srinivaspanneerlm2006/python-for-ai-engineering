@@ -40,7 +40,9 @@ weekly: new arXiv papers (P2) ─▶ ingest (P4) ─▶ summaries + budget statu
 >   sentences because the quota was used up (the step reported it, the digest went on).
 > - Free tier limits for `gemini-3.8-flash`: **5 requests per minute, 20 per day**. Set
 >   `GEMINI_REQUESTS_PER_MINUTE=5` (calls wait their turn); 20 a day is too few for the
->   eval (~40 calls): it needs billing, or a day per half.
+>   eval (~40 calls). On the free tier run `automation eval-agent --yes --save
+>   eval/results.jsonl` once a day: a 429 stops the run (it is not counted as a failed
+>   case), finished cases stay in the file, the next run does only the rest.
 > - Not yet run: `eval-agent --yes` (pass rate), `bot` (needs the Telegram token).
 
 ## Run

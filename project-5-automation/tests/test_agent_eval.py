@@ -144,3 +144,33 @@ def test_the_sandbox_is_not_the_real_api(monkeypatch: Any) -> None:
     monkeypatch.setattr(cli.agent_eval, "load_cases",
                         lambda: [case(id="one"), case(id="two")])  # fmt: skip
     assert cli.main(["eval-agent", "--yes"]) == 0
+
+
+def test_a_quota_stop_keeps_finished_cases_and_the_next_run_continues(
+    monkeypatch: Any, tmp_path: Any, capsys: Any
+) -> None:
+    """Free tier: 20 requests a day is less than one full eval. A 429 must stop the run
+    (not count as a failed case), and the next run must skip what is already saved."""
+    from langchain_core.exceptions import ModelRateLimitError
+
+    def limited(messages: Any) -> AIMessage:
+        raise ModelRateLimitError("429 per day")
+
+    save = tmp_path / "eval.jsonl"
+    monkeypatch.setattr(cli, "client", lambda settings: None)
+    monkeypatch.setattr(cli.agent_eval, "load_cases",
+                        lambda: [case(id="one"), case(id="two"), case(id="three")])  # fmt: skip
+    monkeypatch.setattr(cli, "build_model",
+                        lambda settings: ScriptedModel(AIMessage("ok"), limited))  # fmt: skip
+    assert cli.main(["eval-agent", "--yes", "--save", str(save)]) == 1
+    out, err = capsys.readouterr()
+    assert "stopped: Gemini rate limit" in err
+    assert "1/1 cases passed (100%); 2 of 3 not run yet" in out
+    assert [line.count('"id"') for line in save.read_text().splitlines()] == [1]
+
+    monkeypatch.setattr(cli, "build_model",
+                        lambda settings: ScriptedModel(*[AIMessage("ok")] * 5))  # fmt: skip
+    assert cli.main(["eval-agent", "--yes", "--save", str(save)]) == 0
+    out = capsys.readouterr().out
+    assert "1 case(s) already in" in out and "running the other 2" in out
+    assert "3/3 cases passed (100%)" in out
